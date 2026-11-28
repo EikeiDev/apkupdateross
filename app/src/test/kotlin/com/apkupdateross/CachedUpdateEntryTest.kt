@@ -38,6 +38,28 @@ class CachedUpdateEntryTest {
 			restoredEntry.restoreLink()
 		)
 
+		val splitEntry = urlEntry.copy(
+			linkUrl = "https://4pda.to/forum/dl/post/1/app.zip.001",
+			linkPartUrls = listOf(
+				"https://4pda.to/forum/dl/post/1/app.zip.001",
+				"https://4pda.to/forum/dl/post/2/app.zip.002"
+			)
+		)
+		val restoredSplit = gson.fromJson(gson.toJson(splitEntry), CachedUpdateEntry::class.java)
+		assertEquals(
+			Link.Url(
+				link = "https://4pda.to/forum/dl/post/1/app.zip.001",
+				size = 123456L,
+				expectedPackageName = "com.example.app",
+				sha256 = "abc",
+				partUrls = listOf(
+					"https://4pda.to/forum/dl/post/1/app.zip.001",
+					"https://4pda.to/forum/dl/post/2/app.zip.002"
+				)
+			),
+			restoredSplit.restoreLink()
+		)
+
 		val xapkEntry = urlEntry.copy(linkType = "XAPK", linkUrl = "https://example.com/app.xapk", isXapk = true)
 		assertEquals(Link.Xapk("https://example.com/app.xapk"), xapkEntry.restoreLink())
 

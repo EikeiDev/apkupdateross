@@ -13,7 +13,8 @@ sealed class Link {
         val expectedPackageName: String? = null,
         val sha256: String? = null,
         val resolveUrl: (suspend () -> String)? = null,
-        val requestHeaders: Map<String, String> = emptyMap()
+        val requestHeaders: Map<String, String> = emptyMap(),
+        val partUrls: List<String> = emptyList()
     ): Link()
     data class BrowserDownload(
         val pageUrl: String,
@@ -68,4 +69,20 @@ fun String.isApkDownloadUrl(): Boolean {
     return path.trimEnd('/').endsWith(".apk", ignoreCase = true)
 }
 
+fun String.isArchiveDownloadUrl(): Boolean {
+    val normalized = trim()
+    val path = runCatching { URI(normalized).path }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: normalized.substringBefore('?').substringBefore('#')
+    val lowerPath = path.trimEnd('/').lowercase(Locale.ROOT)
+    return ARCHIVE_EXTENSIONS.any(lowerPath::endsWith) ||
+        SPLIT_PART_URL_REGEX.containsMatchIn(lowerPath)
+}
+
+fun Link.Url.isMultiPartOrArchive(resolvedUrl: String = link): Boolean =
+    partUrls.size > 1 || link.isArchiveDownloadUrl() || resolvedUrl.isArchiveDownloadUrl()
+
 private val SPLIT_PACKAGE_EXTENSIONS = listOf(".xapk", ".apks", ".apkm")
+private val ARCHIVE_EXTENSIONS = listOf(".zip", ".rar")
+private val SPLIT_PART_URL_REGEX = Regex("""\.(?:(?:apk|apks|xapk|apkm|zip|rar)\.\d{3}|z\d{2}|r\d{2}|part\d+\.rar)$""")

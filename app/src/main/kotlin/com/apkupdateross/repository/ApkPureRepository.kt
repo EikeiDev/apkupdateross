@@ -37,6 +37,14 @@ class ApkPureRepository(
                 val installed = appsByPackage[item.package_name] ?: return@mapNotNull null
                 if (!filterSignature(item.sign, installed.signature)) return@mapNotNull null
                 if (!filterRelease(item)) return@mapNotNull null
+                if (isUnsupportedPlatformVariant(
+                        versionName = item.version_name,
+                        label = item.label,
+                        versionCode = item.version_code,
+                        installedVersionName = installed.version,
+                        installedVersionCode = installed.versionCode
+                    )
+                ) return@mapNotNull null
                 val isNewer = when {
                     item.version_code > installed.versionCode -> true
                     allowDowngrade && installed.versionCode > Int.MAX_VALUE.toLong() ->
@@ -59,6 +67,13 @@ class ApkPureRepository(
         val r = service.getAppUpdate(header, GetAppUpdate(info))
         val updates = r.app_update_response
             .filter(::filterRelease)
+            .filterNot { item ->
+                isUnsupportedPlatformVariant(
+                    versionName = item.version_name,
+                    label = item.label,
+                    versionCode = item.version_code
+                )
+            }
             .map { it.toAppUpdate(null) }
         emit(Result.success(updates))
     }.catch {
@@ -79,4 +94,52 @@ class ApkPureRepository(
         else -> false
     }
 
+}
+
+private val CHROME_OS_VARIANT_REGEX = Regex(
+    """(?:^|[\s._\-(\[/])(?:cros|chrome\s*os)(?=$|[\s._\-)\]/])""",
+    RegexOption.IGNORE_CASE
+)
+private val WEAR_OS_VARIANT_REGEX = Regex(
+    """(?:^|[\s._\-(\[/])wear\s*os(?=$|[\s._\-)\]/])""",
+    RegexOption.IGNORE_CASE
+)
+private const val CROS_STUB_VERSION_CODE = 2_000_000_000L
+
+/**
+ * Filters out ChromeOS TWA/PWA stub APKs (such as `2000000000.0.0-CrOS` with versionCode 2000000000)
+ * and standalone Wear OS builds that stores like APKPure occasionally serve as the "latest" update
+ * for regular Android phone apps.
+ */
+internal fun isUnsupportedPlatformVariant(
+    versionName: String,
+    label: String = "",
+    versionCode: Long = 0L,
+    installedVersionName: String = "",
+    installedVersionCode: Long = 0L
+): Boolean {
+    val installedIsCros = CHROME_OS_VARIANT_REGEX.containsMatchIn(installedVersionName) ||
+        installedVersionCode >= CROS_STUB_VERSION_CODE
+    if (!installedIsCros) {
+        if (CHROME_OS_VARIANT_REGEX.containsMatchIn(versionName) ||
+            CHROME_OS_VARIANT_REGEX.containsMatchIn(label)
+        ) {
+            return true
+        }
+        if (versionCode == CROS_STUB_VERSION_CODE &&
+            (installedVersionCode == 0L || installedVersionCode < 1_900_000_000L)
+        ) {
+            return true
+        }
+        if (versionName.trim().startsWith("2000000000.")) {
+            return true
+        }
+    }
+
+    val installedIsWear = WEAR_OS_VARIANT_REGEX.containsMatchIn(installedVersionName)
+    if (!installedIsWear && WEAR_OS_VARIANT_REGEX.containsMatchIn(versionName)) {
+        return true
+    }
+
+    return false
 }

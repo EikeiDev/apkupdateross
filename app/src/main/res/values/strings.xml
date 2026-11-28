@@ -436,4 +436,10 @@
     <string name="play_error_not_purchased">Paid or restricted app cannot be downloaded anonymously from Google Play.</string>
     <string name="play_error_removed">This app or version is no longer available on Google Play.</string>
     <string name="play_error_no_files">Google Play did not return any downloadable APK files.</string>
+    <string name="fourpda_choice_parts">%1$d parts</string>
+    <string name="archive_error_password_protected">Password-protected archives are not supported</string>
+    <string name="archive_error_rar5_unsupported">Unsupported RAR archive version</string>
+    <string name="archive_error_no_apk">No APK file found inside the archive</string>
+    <string name="archive_error_too_large">Archive is too large to extract</string>
+    <string name="archive_error_corrupt">Failed to extract archive (corrupted or unsupported format)</string>
 </resources>

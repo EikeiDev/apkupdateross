@@ -410,4 +410,10 @@
     <string name="play_error_not_purchased">Платное или ограниченное приложение нельзя скачать анонимно из Google Play.</string>
     <string name="play_error_removed">Приложение или версия больше недоступны в Google Play.</string>
     <string name="play_error_no_files">Google Play не вернул файлы APK для скачивания.</string>
+    <string name="fourpda_choice_parts">%1$d ч.</string>
+    <string name="archive_error_password_protected">Архивы с паролем не поддерживаются</string>
+    <string name="archive_error_rar5_unsupported">Неподдерживаемая версия архива RAR</string>
+    <string name="archive_error_no_apk">Внутри архива не найден файл APK</string>
+    <string name="archive_error_too_large">Архив слишком большой для распаковки</string>
+    <string name="archive_error_corrupt">Не удалось распаковать архив (повреждён или не поддерживается)</string>
 </resources>

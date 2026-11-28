@@ -114,8 +114,17 @@ class UpdatesRepository(
 
                     val completed = withTimeoutOrNull(timeoutSeconds * 1000L) {
                         sources.asFlow().flattenMerge(concurrency = concurrency).collect { newUpdates ->
-                            if (newUpdates.isNotEmpty()) {
-                                accumulatedList.addAll(newUpdates)
+                            val cleanUpdates = newUpdates.filterNot { u ->
+                                isUnsupportedPlatformVariant(
+                                    versionName = u.version,
+                                    label = u.name,
+                                    versionCode = u.versionCode,
+                                    installedVersionName = u.oldVersion,
+                                    installedVersionCode = u.oldVersionCode
+                                )
+                            }
+                            if (cleanUpdates.isNotEmpty()) {
+                                accumulatedList.addAll(cleanUpdates)
                                 emit(accumulatedList.toList())
                             }
                         }

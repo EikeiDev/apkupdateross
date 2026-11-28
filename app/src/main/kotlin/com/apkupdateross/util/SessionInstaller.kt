@@ -215,7 +215,7 @@ class SessionInstaller(
         }
     }
 
-    private fun validateApkSet(files: List<File>, expectedPackageName: String?) {
+    fun validateApkSet(files: List<File>, expectedPackageName: String?) {
         if (files.isEmpty()) throw Exception("APK set is empty")
         val expected = expectedPackageName?.takeIf { it.isNotBlank() }
         var packageVerified = expected == null

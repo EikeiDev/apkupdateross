@@ -1,10 +1,12 @@
 package com.apkupdateross.util
 
+import android.os.Build
 import com.apkupdateross.R
 import com.apkupdateross.data.ui.AppInstallProgress
 import com.apkupdateross.data.ui.InstallFailureReason
 import com.apkupdateross.data.ui.Link
 import com.apkupdateross.data.ui.classifyInstallFailure
+import com.apkupdateross.data.ui.isMultiPartOrArchive
 import com.apkupdateross.data.ui.isSplitPackageDownloadUrl
 import com.apkupdateross.data.ui.resolvedUrl
 import com.apkupdateross.data.ui.totalSize
@@ -12,6 +14,8 @@ import com.apkupdateross.data.ui.validationPackageName
 import com.apkupdateross.data.ui.validationSize
 import com.aurora.gplayapi.model.AppFile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 enum class InstallMethod {
 	SESSION,
@@ -166,6 +170,10 @@ class AppInstallExecutor(
 		emitProgress: Boolean
 	): InstallExecutionResult {
 		val url = link.resolvedUrl()
+		if (link.isMultiPartOrArchive(url)) {
+			return executeArchiveUrlInstall(id, packageName, link, url, method, emitProgress)
+		}
+
 		val result = downloader.downloadFileWithSize(
 			id = id,
 			url = url,
@@ -214,6 +222,140 @@ class AppInstallExecutor(
 				InstallExecutionResult.Dispatched
 			}
 		}
+	}
+
+	private suspend fun executeArchiveUrlInstall(
+		id: Int,
+		packageName: String,
+		link: Link.Url,
+		resolvedUrl: String,
+		method: InstallMethod,
+		emitProgress: Boolean
+	): InstallExecutionResult {
+		val partUrls = link.partUrls.takeIf { it.size > 1 } ?: listOf(resolvedUrl)
+		val aggregateTotal = link.size.coerceAtLeast(0L)
+		val downloadedParts = mutableListOf<ArchivePartInput>()
+		var offset = 0L
+
+		for ((index, partUrl) in partUrls.withIndex()) {
+			currentCoroutineContext().ensureActive()
+			val partResult = downloader.downloadFileWithSize(
+				id = id,
+				url = partUrl,
+				onProgress = if (emitProgress) {
+					progressCallback(
+						id = id,
+						expectedTotal = if (partUrls.size == 1) aggregateTotal else 0L,
+						offset = offset,
+						aggregateTotal = aggregateTotal
+					)
+				} else null,
+				requestHeaders = link.requestHeaders
+			) ?: throw Exception("Failed to download archive part ${index + 1}/${partUrls.size}")
+			val name = ArchivePackageExtractor.fileNameFromUrl(
+				partResult.url.ifBlank { partUrl },
+				fallback = ArchivePackageExtractor.fileNameFromUrl(partUrl, "part_${index + 1}.bin")
+			)
+			downloadedParts.add(ArchivePartInput(partResult.file, name))
+			offset += partResult.file.length()
+		}
+
+		val workDir = downloader.createTempDir(id, "archive")
+		return try {
+			val extracted = try {
+				ArchivePackageExtractor.extract(
+					parts = downloadedParts,
+					workDir = workDir,
+					supportedAbis = Build.SUPPORTED_ABIS.toList()
+				)
+			} catch (error: ArchiveExtractionException) {
+				return InstallExecutionResult.Failed(
+					InstallFailureReason.UNKNOWN,
+					localizeArchiveError(error.reason)
+				)
+			}
+
+			val validationPackage = link.validationPackageName(packageName) ?: packageName
+			when (extracted) {
+				is ExtractedPackage.SingleApk -> {
+					installer.validateApkFile(extracted.apk, validationPackage, null, 0L)
+					val total = extracted.apk.length()
+					if (emitProgress && method != InstallMethod.ROOT) {
+						installLog.emitProgress(AppInstallProgress(id, 0L, total))
+					}
+					when (method) {
+						InstallMethod.ROOT -> {
+							val (ok, output) = installer.rootInstallDetailed(extracted.apk, packageName)
+							if (ok) InstallExecutionResult.Succeeded
+							else InstallExecutionResult.Failed(classifyInstallFailure(-1, output), output)
+						}
+						InstallMethod.SHIZUKU -> {
+							installer.shizukuInstall(id, packageName, extracted.apk.inputStream(), total)
+							InstallExecutionResult.Succeeded
+						}
+						InstallMethod.SESSION -> {
+							installer.install(id, packageName, extracted.apk.inputStream(), total)
+							InstallExecutionResult.Dispatched
+						}
+					}
+				}
+				is ExtractedPackage.SplitArchive -> {
+					installer.validateSplitPackageFile(extracted.archive, validationPackage)
+					val total = extracted.archive.length()
+					if (emitProgress && method != InstallMethod.ROOT) {
+						installLog.emitProgress(AppInstallProgress(id, 0L, total))
+					}
+					when (method) {
+						InstallMethod.ROOT -> {
+							val (ok, output) = installer.rootInstallXapkDetailed(extracted.archive, packageName)
+							if (ok) InstallExecutionResult.Succeeded
+							else InstallExecutionResult.Failed(classifyInstallFailure(-1, output), output)
+						}
+						InstallMethod.SHIZUKU -> {
+							installer.shizukuInstallXapk(id, packageName, extracted.archive, total)
+							InstallExecutionResult.Succeeded
+						}
+						InstallMethod.SESSION -> {
+							installer.installXapk(id, packageName, extracted.archive, total)
+							InstallExecutionResult.Dispatched
+						}
+					}
+				}
+				is ExtractedPackage.MultipleApks -> {
+					installer.validateApkSet(extracted.apks, validationPackage)
+					val total = extracted.apks.sumOf { it.length() }
+					if (emitProgress && method != InstallMethod.ROOT) {
+						installLog.emitProgress(AppInstallProgress(id, 0L, total))
+					}
+					when (method) {
+						InstallMethod.ROOT -> {
+							val (ok, output) = installer.rootInstallApksDetailed(extracted.apks, packageName)
+							if (ok) InstallExecutionResult.Succeeded
+							else InstallExecutionResult.Failed(classifyInstallFailure(-1, output), output)
+						}
+						InstallMethod.SHIZUKU -> {
+							installer.shizukuInstall(id, packageName, extracted.apks.map { it.inputStream() }, total)
+							InstallExecutionResult.Succeeded
+						}
+						InstallMethod.SESSION -> {
+							installer.playInstall(id, packageName, extracted.apks.map { it.inputStream() }, total)
+							InstallExecutionResult.Dispatched
+						}
+					}
+				}
+			}
+		} finally {
+			workDir.deleteRecursively()
+		}
+	}
+
+	fun localizeArchiveError(reason: ArchiveErrorReason): String = when (reason) {
+		ArchiveErrorReason.PASSWORD_PROTECTED -> stringer.get(R.string.archive_error_password_protected)
+		ArchiveErrorReason.UNSUPPORTED_RAR5 -> stringer.get(R.string.archive_error_rar5_unsupported)
+		ArchiveErrorReason.NO_APK_FOUND -> stringer.get(R.string.archive_error_no_apk)
+		ArchiveErrorReason.ARCHIVE_TOO_LARGE -> stringer.get(R.string.archive_error_too_large)
+		ArchiveErrorReason.UNSUPPORTED_FORMAT,
+		ArchiveErrorReason.CORRUPT_ARCHIVE -> stringer.get(R.string.archive_error_corrupt)
 	}
 
 	private suspend fun executeXapkInstall(

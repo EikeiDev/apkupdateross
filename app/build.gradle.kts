@@ -32,7 +32,7 @@ android {
         minSdk = 24
         targetSdk = 35
         
-        val currentVersion = "1.3.6"
+        val currentVersion = "1.3.7"
         val versionParts = (if (buildNumber.isEmpty()) currentVersion else "0.0.$buildNumber").split('.')
         val major = versionParts.getOrNull(0)?.toIntOrNull() ?: 0
         val minor = versionParts.getOrNull(1)?.toIntOrNull() ?: 0
@@ -132,6 +132,8 @@ dependencies {
     implementation("io.insert-koin:koin-android:3.5.6")
     implementation("io.insert-koin:koin-androidx-compose:3.5.6")
     implementation("org.jsoup:jsoup:1.18.3")
+    implementation("net.lingala.zip4j:zip4j:2.11.6")
+    implementation("com.github.junrar:junrar:8.1.2")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 

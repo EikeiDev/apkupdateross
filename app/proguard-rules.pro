@@ -17,3 +17,7 @@
 
 # Models
 -keep class com.apkupdateross.data.** { *; }
+
+# junrar / slf4j optional bindings
+-dontwarn org.slf4j.**
+-dontwarn com.github.junrar.**

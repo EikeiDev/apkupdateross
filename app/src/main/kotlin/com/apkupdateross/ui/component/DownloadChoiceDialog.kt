@@ -205,6 +205,12 @@ private fun DownloadChoiceRow(
                     if (choice.sizeBytes > 0L) {
                         ChoicePill(text = formatChoiceSize(choice.sizeBytes), accent = false)
                     }
+                    if (choice.link.partUrls.size > 1) {
+                        ChoicePill(
+                            text = stringResource(R.string.fourpda_choice_parts, choice.link.partUrls.size),
+                            accent = false
+                        )
+                    }
                     if (choice.uploadedAt.isNotBlank()) {
                         ChoicePill(text = choice.uploadedAt, accent = false)
                     }

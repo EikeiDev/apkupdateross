@@ -11,7 +11,8 @@ data class CachedDownloadChoice(
 	val abi: String = "",
 	val isMod: Boolean = false,
 	val postId: Long = 0L,
-	val postUrl: String = ""
+	val postUrl: String = "",
+	val partUrls: List<String> = emptyList()
 )
 
 data class CachedUpdateEntry(
@@ -33,19 +34,20 @@ data class CachedUpdateEntry(
 	val expectedPackageName: String? = null,
 	val sha256: String? = null,
 	val isXapk: Boolean = false,
+	val linkPartUrls: List<String> = emptyList(),
 	val downloadChoices: List<CachedDownloadChoice> = emptyList()
 )
 
 fun AppUpdate.toCachedEntry(): CachedUpdateEntry {
-	val (linkType, linkUrl, linkSize, expectedPkg, sha, isXapk) = when (val l = link) {
+	val (linkType, linkUrl, linkSize, expectedPkg, sha, isXapk, linkPartUrls) = when (val l = link) {
 		is Link.Url -> if (l.resolveUrl == null && l.requestHeaders.isEmpty()) {
-			LinkSnapshot("URL", l.link, l.size, l.expectedPackageName, l.sha256, false)
+			LinkSnapshot("URL", l.link, l.size, l.expectedPackageName, l.sha256, false, l.partUrls)
 		} else {
-			LinkSnapshot("EMPTY", "", l.size, null, null, false)
+			LinkSnapshot("EMPTY", "", l.size, null, null, false, emptyList())
 		}
-		is Link.Xapk -> LinkSnapshot("XAPK", l.link, 0L, null, null, true)
-		is Link.BrowserDownload -> LinkSnapshot("BROWSER", l.pageUrl, 0L, l.expectedPackageName, l.sha256, l.isXapk)
-		else -> LinkSnapshot("EMPTY", "", 0L, null, null, false)
+		is Link.Xapk -> LinkSnapshot("XAPK", l.link, 0L, null, null, true, emptyList())
+		is Link.BrowserDownload -> LinkSnapshot("BROWSER", l.pageUrl, 0L, l.expectedPackageName, l.sha256, l.isXapk, emptyList())
+		else -> LinkSnapshot("EMPTY", "", 0L, null, null, false, emptyList())
 	}
 	return CachedUpdateEntry(
 		name = name,
@@ -66,6 +68,7 @@ fun AppUpdate.toCachedEntry(): CachedUpdateEntry {
 		expectedPackageName = expectedPkg,
 		sha256 = sha,
 		isXapk = isXapk,
+		linkPartUrls = linkPartUrls,
 		downloadChoices = downloadChoices.map { choice ->
 			CachedDownloadChoice(
 				label = choice.label,
@@ -76,7 +79,8 @@ fun AppUpdate.toCachedEntry(): CachedUpdateEntry {
 				abi = choice.abi,
 				isMod = choice.isMod,
 				postId = choice.postId,
-				postUrl = choice.postUrl
+				postUrl = choice.postUrl,
+				partUrls = choice.link.partUrls
 			)
 		}
 	)
@@ -94,7 +98,8 @@ fun CachedUpdateEntry.toAppUpdate(): AppUpdate {
 			link = Link.Url(
 				link = c.url,
 				size = c.sizeBytes,
-				expectedPackageName = expectedPackageName
+				expectedPackageName = expectedPackageName,
+				partUrls = c.partUrls.orEmpty()
 			),
 			version = c.version,
 			sizeBytes = c.sizeBytes,
@@ -124,7 +129,13 @@ fun CachedUpdateEntry.toAppUpdate(): AppUpdate {
 }
 
 internal fun CachedUpdateEntry.restoreLink(): Link = when (linkType) {
-	"URL" -> if (linkUrl.isNotBlank()) Link.Url(linkUrl, linkSize, expectedPackageName, sha256) else Link.Empty
+	"URL" -> if (linkUrl.isNotBlank()) Link.Url(
+		link = linkUrl,
+		size = linkSize,
+		expectedPackageName = expectedPackageName,
+		sha256 = sha256,
+		partUrls = linkPartUrls.orEmpty()
+	) else Link.Empty
 	"XAPK" -> if (linkUrl.isNotBlank()) Link.Xapk(linkUrl) else Link.Empty
 	"BROWSER" -> if (linkUrl.isNotBlank()) Link.BrowserDownload(linkUrl, expectedPackageName, sha256, null, isXapk) else Link.Empty
 	else -> Link.Empty
@@ -157,5 +168,6 @@ private data class LinkSnapshot(
 	val size: Long,
 	val expectedPackageName: String?,
 	val sha256: String?,
-	val isXapk: Boolean
+	val isXapk: Boolean,
+	val partUrls: List<String> = emptyList()
 )

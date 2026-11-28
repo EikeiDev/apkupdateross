@@ -1,5 +1,6 @@
 package com.apkupdateross.viewmodel
 
+import android.os.Build
 import android.util.Log
 import androidx.compose.ui.platform.UriHandler
 import androidx.lifecycle.ViewModel
@@ -15,12 +16,17 @@ import com.apkupdateross.data.ui.InstallFailureReason
 import com.apkupdateross.data.ui.InstallHistoryEntry
 import com.apkupdateross.data.ui.Link
 import com.apkupdateross.data.ui.classifyInstallFailure
+import com.apkupdateross.data.ui.isMultiPartOrArchive
 import com.apkupdateross.data.ui.resolvedUrl
 import com.apkupdateross.data.ui.validationSize
 import com.apkupdateross.prefs.Prefs
 import com.apkupdateross.util.AppInstallExecutor
+import com.apkupdateross.util.ArchiveExtractionException
+import com.apkupdateross.util.ArchivePackageExtractor
+import com.apkupdateross.util.ArchivePartInput
 import com.apkupdateross.util.DownloadStorage
 import com.apkupdateross.util.Downloader
+import com.apkupdateross.util.ExtractedPackage
 import com.apkupdateross.util.InstallExecutionResult
 import com.apkupdateross.util.InstallLog
 import com.apkupdateross.util.InstallMethod
@@ -250,13 +256,161 @@ abstract class InstallViewModel(
     }
 
     protected suspend fun saveStream(update: AppUpdate, link: Link.Url) {
+        val resolved = link.resolvedUrl()
+        if (link.isMultiPartOrArchive(resolved)) {
+            saveArchiveStream(update, link, resolved)
+            return
+        }
         saveStream(
             update = update,
-            url = link.resolvedUrl(),
+            url = resolved,
             expectedSha256 = link.sha256,
             expectedSize = link.validationSize(),
             requestHeaders = link.requestHeaders
         )
+    }
+
+    private suspend fun saveArchiveStream(update: AppUpdate, link: Link.Url, resolvedUrl: String) {
+        val partUrls = link.partUrls.takeIf { it.size > 1 } ?: listOf(resolvedUrl)
+        val aggregateTotal = link.size.coerceAtLeast(0L)
+        val parts = mutableListOf<ArchivePartInput>()
+        var offset = 0L
+
+        for ((index, partUrl) in partUrls.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val partResult = downloader.downloadFileWithSize(
+                id = update.id,
+                url = partUrl,
+                onProgress = installExecutor.progressCallback(
+                    id = update.id,
+                    expectedTotal = if (partUrls.size == 1) aggregateTotal else 0L,
+                    offset = offset,
+                    aggregateTotal = aggregateTotal
+                ),
+                requestHeaders = link.requestHeaders
+            )
+            if (partResult == null) {
+                snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.download_failure_cant_download)))
+                return
+            }
+            val name = ArchivePackageExtractor.fileNameFromUrl(
+                partResult.url.ifBlank { partUrl },
+                fallback = ArchivePackageExtractor.fileNameFromUrl(partUrl, "part_${index + 1}.bin")
+            )
+            parts.add(ArchivePartInput(partResult.file, name))
+            offset += partResult.file.length()
+        }
+
+        val workDir = downloader.createTempDir(update.id, "save_archive")
+        try {
+            val extracted = try {
+                ArchivePackageExtractor.extract(
+                    parts = parts,
+                    workDir = workDir,
+                    supportedAbis = Build.SUPPORTED_ABIS.toList()
+                )
+            } catch (error: ArchiveExtractionException) {
+                snackBar.snackBar(
+                    viewModelScope,
+                    TextSnack(installExecutor.localizeArchiveError(error.reason))
+                )
+                return
+            }
+
+            when (extracted) {
+                is ExtractedPackage.SingleApk -> {
+                    val fileName = "${update.packageName}-${update.version}.apk"
+                    val ok = runCatching {
+                        installer.validateApkFile(extracted.apk, update.packageName, null, 0L)
+                        downloadStorage.save(
+                            fileName,
+                            "application/vnd.android.package-archive",
+                            extracted.apk.inputStream(),
+                            update.id,
+                            installLog,
+                            extracted.apk.length()
+                        )
+                    }.getOrElse {
+                        Log.e("InstallViewModel", "Extracted APK save failed", it)
+                        false
+                    }
+                    snackBar.snackBar(
+                        viewModelScope,
+                        TextSnack(
+                            stringer.get(if (ok) R.string.download_success else R.string.download_failure, fileName)
+                        )
+                    )
+                }
+                is ExtractedPackage.SplitArchive -> {
+                    val lowName = extracted.archive.name.lowercase()
+                    val ext = when {
+                        lowName.endsWith(".xapk") -> "xapk"
+                        lowName.endsWith(".apkm") -> "apkm"
+                        else -> "apks"
+                    }
+                    val mime = when (ext) {
+                        "xapk" -> "application/vnd.android.xapk"
+                        "apks" -> "application/vnd.android.apks"
+                        else -> "application/octet-stream"
+                    }
+                    val fileName = "${update.packageName}-${update.version}.$ext"
+                    val ok = runCatching {
+                        installer.validateSplitPackageFile(extracted.archive, update.packageName)
+                        downloadStorage.save(
+                            fileName,
+                            mime,
+                            extracted.archive.inputStream(),
+                            update.id,
+                            installLog,
+                            extracted.archive.length()
+                        )
+                    }.getOrElse {
+                        Log.e("InstallViewModel", "Extracted split archive save failed", it)
+                        false
+                    }
+                    snackBar.snackBar(
+                        viewModelScope,
+                        TextSnack(
+                            stringer.get(if (ok) R.string.download_success else R.string.download_failure, fileName)
+                        )
+                    )
+                }
+                is ExtractedPackage.MultipleApks -> {
+                    val fileName = "${update.packageName}-${update.version}.apks"
+                    val archive = downloader.createTempFile(update.id, ".apks")
+                    val ok = runCatching {
+                        installer.validateApkSet(extracted.apks, update.packageName)
+                        ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+                            extracted.apks.forEach { apk ->
+                                zip.putNextEntry(ZipEntry(apk.name))
+                                apk.inputStream().use { input -> input.copyTo(zip) }
+                                zip.closeEntry()
+                            }
+                        }
+                        downloadStorage.save(
+                            fileName,
+                            "application/vnd.android.apks",
+                            archive.inputStream(),
+                            update.id,
+                            installLog,
+                            archive.length()
+                        )
+                    }.getOrElse {
+                        Log.e("InstallViewModel", "Extracted split APKs save failed", it)
+                        false
+                    }
+                    archive.delete()
+                    snackBar.snackBar(
+                        viewModelScope,
+                        TextSnack(
+                            stringer.get(if (ok) R.string.download_success else R.string.download_failure, fileName)
+                        )
+                    )
+                }
+            }
+        } finally {
+            workDir.deleteRecursively()
+        }
     }
 
     protected suspend fun saveStream(

@@ -34,7 +34,8 @@ data class FourPdaCrawlerAttachment(
     val postId: Long = 0L,
     val version: String = "",
     val isMod: Boolean = false,
-    val abi: String = ""
+    val abi: String = "",
+    val partUrls: List<String> = emptyList()
 )
 
 data class FourPdaCrawlerReleaseLink(

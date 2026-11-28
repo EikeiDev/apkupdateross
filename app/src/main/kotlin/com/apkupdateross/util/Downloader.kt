@@ -70,6 +70,9 @@ class Downloader(
     fun createTempFile(id: Int, suffix: String): File =
         File.createTempFile("cache_${id}_", suffix, dir)
 
+    fun createTempDir(id: Int, prefix: String = "extract"): File =
+        File(dir, "cache_${id}_${prefix}_${randomUUID()}").apply { mkdirs() }
+
     fun downloadFileWithSize(
         id: Int,
         url: String,
@@ -346,9 +349,9 @@ class Downloader(
 
     fun cleanup(id: Int? = null) = runCatching {
         if (id == null) {
-            dir.listFiles()?.forEach { it.delete() }
+            dir.listFiles()?.forEach { it.deleteRecursively() }
         } else {
-             dir.listFiles()?.filter { it.name.startsWith("cache_${id}_") }?.forEach { it.delete() }
+             dir.listFiles()?.filter { it.name.startsWith("cache_${id}_") }?.forEach { it.deleteRecursively() }
         }
     }
 

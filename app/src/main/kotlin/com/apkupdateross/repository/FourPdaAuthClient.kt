@@ -112,23 +112,56 @@ class FourPdaAuthClient(
             .build()
 
         runCatching {
-            authClient.newCall(request).execute().use { response ->
-                val returnedCookies = extractCookiePairsFromSetCookie(response.headers("Set-Cookie"))
-                val merged = mergeCookieHeaders(challenge.sessionCookies, returnedCookies)
-                if (hasValidFourPdaSession(merged)) {
-                    val memberId = extractFourPdaMemberId(merged).orEmpty()
-                    session.saveSession(merged, memberId)
-                    return@use FourPdaLoginResult.Success(memberId)
-                }
+            var currentCookies = challenge.sessionCookies
+            var currentResponse = authClient.newCall(request).execute()
+            var lastCode: Int
+            var lastHtml = ""
+            try {
+                // Follow up to 3 redirects manually so we collect Set-Cookie headers at every hop
+                // (4PDA returns HTTP 302 on successful login with both real cookies and legacy Max-Age=0 deletions).
+                for (hop in 0..3) {
+                    lastCode = currentResponse.code
+                    val returnedCookies = extractCookiePairsFromSetCookie(currentResponse.headers("Set-Cookie"))
+                    currentCookies = mergeCookieHeaders(currentCookies, returnedCookies)
+                    if (hasValidFourPdaSession(currentCookies)) {
+                        val memberId = extractFourPdaMemberId(currentCookies).orEmpty()
+                        session.saveSession(currentCookies, memberId)
+                        return@runCatching FourPdaLoginResult.Success(memberId)
+                    }
 
-                val bodyBytes = response.body?.bytes() ?: ByteArray(0)
-                val charset = response.body?.contentType()?.charset(WINDOWS_1251) ?: WINDOWS_1251
-                val html = String(bodyBytes, charset)
-                val errorText = parseFourPdaAuthErrors(html)
-                    .ifBlank { "Sign-in failed (HTTP ${response.code})" }
-                val nextChallenge = loadChallenge().getOrNull()
-                FourPdaLoginResult.Failure(errorText, nextChallenge)
+                    val location = currentResponse.header("Location")?.trim().orEmpty()
+                    if (lastCode in 300..399 && location.isNotEmpty() && hop < 3) {
+                        val nextUrl = currentResponse.request.url.resolve(location)?.toString()
+                        currentResponse.close()
+                        if (nextUrl != null) {
+                            val redirectReq = Request.Builder()
+                                .url(nextUrl)
+                                .header("User-Agent", AppUserAgent.value)
+                                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                                .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
+                                .header("Referer", AUTH_URL)
+                                .apply { if (currentCookies.isNotBlank()) header("Cookie", currentCookies) }
+                                .get()
+                                .build()
+                            currentResponse = authClient.newCall(redirectReq).execute()
+                            continue
+                        }
+                    }
+
+                    val bodyBytes = currentResponse.body.bytes()
+                    val charset = currentResponse.body.contentType()?.charset(WINDOWS_1251) ?: WINDOWS_1251
+                    lastHtml = String(bodyBytes, charset)
+                    break
+                }
+                lastCode = currentResponse.code
+            } finally {
+                currentResponse.close()
             }
+
+            val errorText = parseFourPdaAuthErrors(lastHtml)
+                .ifBlank { "Sign-in failed (HTTP $lastCode)" }
+            val nextChallenge = loadChallenge().getOrNull()
+            FourPdaLoginResult.Failure(errorText, nextChallenge)
         }.getOrElse { error ->
             FourPdaLoginResult.Failure(
                 message = error.message ?: "Network error",
@@ -184,14 +217,19 @@ internal fun parseFourPdaAuthErrors(html: String): String {
 internal fun extractCookiePairsFromSetCookie(setCookieHeaders: List<String>): String {
     val map = LinkedHashMap<String, String>()
     for (header in setCookieHeaders) {
-        val pair = header.substringBefore(';').trim()
+        val parts = header.split(';')
+        val pair = parts.firstOrNull()?.trim().orEmpty()
         val eq = pair.indexOf('=')
         if (eq <= 0) continue
         val name = pair.substring(0, eq).trim()
         val value = pair.substring(eq + 1).trim()
-        if (name.isNotEmpty()) {
-            map[name] = value
-        }
+        if (name.isEmpty()) continue
+        val attrs = parts.drop(1).map { it.trim().lowercase() }
+        val isDeletion = value.isEmpty() ||
+            value.equals("deleted", ignoreCase = true) ||
+            attrs.any { it == "max-age=0" || (it.startsWith("expires=") && "1970" in it) }
+        if (isDeletion) continue
+        map[name] = value
     }
     return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 }

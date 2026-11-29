@@ -55,6 +55,8 @@ class Prefs(
 	val fourPdaBuildPreference = int("fourPdaBuildPreference", defValue = 0, backed = true)
 	val fourPdaCookies = string("fourPdaCookies", defValue = "", backed = true)
 	val fourPdaUserId = string("fourPdaUserId", defValue = "", backed = true)
+	val fourPdaUserAgent = string("fourPdaUserAgent", defValue = "", backed = true)
+	val fourPdaShareMetadata = boolean("fourPdaShareMetadata", defValue = true, backed = true)
 	val fourPdaTopicBindings = json("fourPdaTopicBindings", emptyMap<String, FourPdaTopicBinding>(), true)
 	val samsungGalaxyStoreRegion = string("samsungGalaxyStoreRegion", defValue = "GLOBAL", backed = true)
 	val huaweiRegion = string("huaweiRegion", defValue = "AUTO", backed = true)

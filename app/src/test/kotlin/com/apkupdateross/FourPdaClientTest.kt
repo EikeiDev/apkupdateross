@@ -6,15 +6,22 @@ import com.apkupdateross.data.ui.ReleaseType
 import com.apkupdateross.repository.FourPdaRepository
 import com.apkupdateross.repository.buildFourPdaDownloadChoices
 import com.apkupdateross.repository.detectFourPdaReleaseType
+import com.apkupdateross.repository.evaluateFourPdaUpdateCandidate
 import com.apkupdateross.repository.extractCookiePairsFromSetCookie
+import com.apkupdateross.repository.filterAttachmentsForPackageInMultiAppTopic
 import com.apkupdateross.repository.isFourPdaUpdate
+import com.apkupdateross.repository.parseFourPdaAttachId
 import com.apkupdateross.repository.parseFourPdaAuthChallenge
 import com.apkupdateross.repository.parseFourPdaAuthErrors
 import com.apkupdateross.repository.parseFourPdaTopicId
+import com.apkupdateross.repository.parseFourPdaUploadedAtMillis
 import com.apkupdateross.repository.selectFourPdaCrawlerAttachment
 import com.apkupdateross.util.extractFourPdaMemberId
 import com.apkupdateross.util.hasValidFourPdaSession
+import com.apkupdateross.util.isAllowedFourPdaLoginNavigation
+import com.apkupdateross.util.isFourPdaExpiredDownloadResponse
 import com.apkupdateross.util.isFourPdaUrl
+import com.apkupdateross.util.normalizeFourPdaLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -201,5 +208,178 @@ class FourPdaClientTest {
         assertFalse(isFourPdaUrl("http://4pda.to/forum/dl/post/1/app.apk"))
         assertTrue(isFourPdaUpdate("2.1.0", "2.0.5"))
         assertFalse(isFourPdaUpdate("2.0.0", "2.0.5"))
+    }
+
+    @Test
+    fun separatesMultiPackageTopicAttachmentsForAppGalleryAndHmsCore() {
+        val topicPackages = listOf("com.huawei.appmarket", "com.huawei.hwid")
+        val attachments = listOf(
+            FourPdaCrawlerAttachment(
+                attachId = 36647320,
+                fileName = "AppGallery(com.huawei.appmarket)-16.9.2.300(160902300)-base.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36647320/AppGallery.apk",
+                version = "16.9.2.300"
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36586314,
+                fileName = "HMS Core_v6.16.4.372.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36586314/HMS_Core.apk",
+                version = "6.16.4.372"
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36431468,
+                fileName = "AppGallery.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36431468/AppGallery.apk",
+                version = "16.8.1.300"
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36378071,
+                fileName = "HMS Core(com.huawei.hwid)-6.16.4.362(61604362)-base.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36378071/HMS_Core_362.apk",
+                version = "6.16.4.362"
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 35902425,
+                fileName = "com.huawei.hwid_6.16.2.321.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/35902425/com.huawei.hwid.apk",
+                version = "6.16.2.321"
+            )
+        )
+
+        val knownNames = mapOf(
+            "com.huawei.appmarket" to "AppGallery",
+            "com.huawei.hwid" to "HMS Core"
+        )
+
+        val hmsOnly = filterAttachmentsForPackageInMultiAppTopic(
+            attachments = attachments,
+            targetPackageName = "com.huawei.hwid",
+            targetAppName = "HMS Core",
+            topicPackageNames = topicPackages,
+            topicTitle = "AppGallery (Huawei)",
+            knownAppNamesByPackage = knownNames
+        )
+        assertEquals(3, hmsOnly.size)
+        assertTrue(hmsOnly.all { !it.fileName.contains("AppGallery", ignoreCase = true) })
+        val pickedHms = selectFourPdaCrawlerAttachment(hmsOnly, listOf("arm64-v8a"))
+        assertEquals("6.16.4.372", pickedHms?.version)
+
+        // Works even when AppGallery is NOT installed on the phone
+        val hmsWithoutAppGalleryInstalled = filterAttachmentsForPackageInMultiAppTopic(
+            attachments = attachments,
+            targetPackageName = "com.huawei.hwid",
+            targetAppName = "HMS Core",
+            topicPackageNames = topicPackages,
+            topicTitle = "AppGallery (Huawei)",
+            knownAppNamesByPackage = mapOf("com.huawei.hwid" to "HMS Core")
+        )
+        assertEquals(3, hmsWithoutAppGalleryInstalled.size)
+        assertEquals("6.16.4.372", selectFourPdaCrawlerAttachment(hmsWithoutAppGalleryInstalled, listOf("arm64-v8a"))?.version)
+
+        val appGalleryOnly = filterAttachmentsForPackageInMultiAppTopic(
+            attachments = attachments,
+            targetPackageName = "com.huawei.appmarket",
+            targetAppName = "AppGallery",
+            topicPackageNames = topicPackages,
+            topicTitle = "AppGallery (Huawei)",
+            knownAppNamesByPackage = knownNames
+        )
+        assertEquals(2, appGalleryOnly.size)
+        assertEquals("16.9.2.300", selectFourPdaCrawlerAttachment(appGalleryOnly, listOf("arm64-v8a"))?.version)
+
+        // If a secondary package in a shared topic has NO matching uploads of its own, return empty instead of foreign APKs
+        val onlyAppGalleryAttachments = attachments.filter { it.fileName.contains("AppGallery") }
+        val missingSecondary = filterAttachmentsForPackageInMultiAppTopic(
+            attachments = onlyAppGalleryAttachments,
+            targetPackageName = "com.huawei.hwid",
+            targetAppName = "HMS Core",
+            topicPackageNames = topicPackages,
+            topicTitle = "AppGallery (Huawei)",
+            knownAppNamesByPackage = knownNames
+        )
+        assertTrue(missingSecondary.isEmpty())
+    }
+
+    @Test
+    fun normalizesEmailLoginLinksAndDetectsExpiredDownloads() {
+        assertEquals(
+            "https://4pda.to/forum/index.php?act=auth&code=login&token=abc123",
+            normalizeFourPdaLink("http://4pda.ru/forum/index.php?act=auth&code=login&token=abc123")
+        )
+        assertEquals(
+            "https://4pda.to/forum/index.php?act=auth&code=mail&id=42",
+            normalizeFourPdaLink(
+                "Здравствуйте! Для входа перейдите по ссылке: https://4pda.to/forum/index.php?act=auth&code=mail&id=42 (действует 15 минут)"
+            )
+        )
+        assertNull(normalizeFourPdaLink("https://evil.example/forum/index.php?act=auth"))
+        assertNull(normalizeFourPdaLink("javascript:alert(1)"))
+
+        assertTrue(isAllowedFourPdaLoginNavigation("https://4pda.to/forum/index.php?act=auth"))
+        assertTrue(isAllowedFourPdaLoginNavigation("https://challenges.cloudflare.com/turnstile"))
+        assertFalse(isAllowedFourPdaLoginNavigation("https://evil.example/phish"))
+
+        assertTrue(isFourPdaExpiredDownloadResponse(403, "text/html; charset=utf-8", "https://4pda.to/forum/dl/post/1/app.apk"))
+        assertTrue(isFourPdaExpiredDownloadResponse(401, null, "https://4pda.to/forum/dl/post/1/app.apk"))
+        assertTrue(isFourPdaExpiredDownloadResponse(404, "text/html; charset=windows-1251", "https://4pda.to/forum/dl/post/1/app.apk"))
+        assertTrue(isFourPdaExpiredDownloadResponse(200, "text/html; charset=windows-1251", "https://4pda.to/forum/index.php?act=auth"))
+        assertFalse(isFourPdaExpiredDownloadResponse(200, "application/vnd.android.package-archive", "https://4pda.to/forum/dl/post/1/app.apk"))
+        assertFalse(isFourPdaExpiredDownloadResponse(200, "application/octet-stream", "https://4pda.to/forum/dl/post/1/app.apk"))
+        assertFalse(isFourPdaExpiredDownloadResponse(404, "application/octet-stream", "https://4pda.to/forum/dl/post/1/app.apk"))
+    }
+
+    @Test
+    fun evaluatesVersionCodeAndHeaderReuploadAndAttachIds() {
+        assertEquals(36586314L, parseFourPdaAttachId("https://4pda.to/forum/dl/post/36586314/app.apk"))
+        assertEquals(0L, parseFourPdaAttachId("https://example.com/app.apk"))
+        assertTrue(parseFourPdaUploadedAtMillis("29.11.2026 15:30") > 0L)
+
+        // 1. Crowdsourced versionCode > installedVersionCode triggers update even when versionName is identical
+        val byCode = evaluateFourPdaUpdateCandidate(
+            candidateVersion = "5.3.0",
+            installedVersion = "5.3.0",
+            remoteVersionCode = 196L,
+            installedVersionCode = 187L
+        )
+        assertNotNull(byCode)
+        assertFalse(byCode!!.isHeaderReupload)
+        assertEquals("5.3.0", byCode.displayVersion)
+
+        // 2. Crowdsourced versionCode < installedVersionCode suppresses downgrade
+        val downgrade = evaluateFourPdaUpdateCandidate(
+            candidateVersion = "5.3.1",
+            installedVersion = "5.3.0",
+            remoteVersionCode = 180L,
+            installedVersionCode = 196L
+        )
+        assertNull(downgrade)
+
+        // 3. Same versionName + newer headerEditedAt (post_upd) when versionCode is unknown flags silent reupload
+        val installedMs = 1_795_000_000_000L
+        val editedSec = 1_795_950_000L
+        val reupload = evaluateFourPdaUpdateCandidate(
+            candidateVersion = "5.3.0",
+            installedVersion = "5.3.0",
+            remoteVersionCode = 0L,
+            installedVersionCode = 196L,
+            installedLastUpdateMs = installedMs,
+            headerEditedAtSec = editedSec,
+            isDirectHeaderAttachment = true
+        )
+        assertNotNull(reupload)
+        assertTrue(reupload!!.isHeaderReupload)
+        assertTrue(reupload.displayVersion.startsWith("5.3.0 ("))
+
+        // 4. Same versionName + identical known versionCode does NOT false-trigger reupload even if header edited
+        val sameCode = evaluateFourPdaUpdateCandidate(
+            candidateVersion = "5.3.0",
+            installedVersion = "5.3.0",
+            remoteVersionCode = 196L,
+            installedVersionCode = 196L,
+            installedLastUpdateMs = installedMs,
+            headerEditedAtSec = editedSec,
+            isDirectHeaderAttachment = true
+        )
+        assertNull(sameCode)
     }
 }

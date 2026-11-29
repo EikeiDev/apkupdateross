@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import com.apkupdateross.R
+import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.data.ui.ApkMirrorSource
 import com.apkupdateross.data.ui.ApkPureSource
 import com.apkupdateross.data.ui.AppInstalled
@@ -160,7 +161,9 @@ fun InstalledItem(
     compactMode: Boolean = false,
     onIgnore: (String) -> Unit = {},
     onCheckUpdate: ((String) -> Unit)? = null,
-    onBackupApk: ((AppInstalled) -> Unit)? = null
+    onBackupApk: ((AppInstalled) -> Unit)? = null,
+    fourPdaBinding: FourPdaTopicBinding? = null,
+    onBindFourPda: ((AppInstalled) -> Unit)? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -224,6 +227,13 @@ fun InstalledItem(
                                     tinted = true
                                 )
                             }
+                            if (fourPdaBinding != null && fourPdaBinding.topicId > 0L) {
+                                MetaPill(
+                                    text = "4PDA #${fourPdaBinding.topicId}",
+                                    accent = true,
+                                    tinted = true
+                                )
+                            }
                             if (app.ignored) {
                                 AppStatusBadge(
                                     text = stringResource(R.string.card_ignored_badge),
@@ -284,6 +294,18 @@ fun InstalledItem(
                                     label = stringResource(R.string.card_action_backup),
                                     iconRes = R.drawable.ic_download,
                                     onClick = { onBackupApk(app) }
+                                )
+                            }
+
+                            if (onBindFourPda != null) {
+                                ActionPillButton(
+                                    label = if (fourPdaBinding != null && fourPdaBinding.topicId > 0L) {
+                                        stringResource(R.string.card_action_edit_4pda, fourPdaBinding.topicId)
+                                    } else {
+                                        stringResource(R.string.card_action_bind_4pda)
+                                    },
+                                    iconRes = R.drawable.ic_4pda,
+                                    onClick = { onBindFourPda(app) }
                                 )
                             }
 

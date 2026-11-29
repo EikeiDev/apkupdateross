@@ -5,12 +5,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.apkupdateross.R
+import com.apkupdateross.data.fourpda.FourPdaCrawlerTopic
+import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.data.snack.ActionSnack
 import com.apkupdateross.data.snack.TextSnack
 import com.apkupdateross.data.ui.AppInstalled
 import com.apkupdateross.data.ui.AppsUiState
 import com.apkupdateross.prefs.Prefs
 import com.apkupdateross.repository.AppsRepository
+import com.apkupdateross.repository.FourPdaRepository
 import com.apkupdateross.util.Badger
 import com.apkupdateross.util.DownloadStorage
 import com.apkupdateross.util.SnackBar
@@ -40,6 +43,7 @@ class AppsViewModel(
 	private val snackBar: SnackBar,
 	private val stringer: Stringer,
 	private val downloadStorage: DownloadStorage,
+	private val fourPdaRepository: FourPdaRepository,
 	private val context: Context
 ) : ViewModel() {
 
@@ -53,8 +57,39 @@ class AppsViewModel(
 	val landscapeColumns = prefs.landscapeColumnsFlow
 	val swipeIgnoreEnabled = prefs.swipeIgnoreEnabledFlow
 	val swipeIgnoreDirection = prefs.swipeIgnoreDirectionFlow
+	val fourPdaTopicBindings = prefs.fourPdaTopicBindingsFlow
 	private val _state = MutableStateFlow<AppsUiState>(buildLoadingState())
 	val state: StateFlow<AppsUiState> = _state.asStateFlow()
+
+	fun isFourPdaEnabled(): Boolean = prefs.use4pda.get()
+
+	suspend fun detectFourPdaTopic(input: String): FourPdaCrawlerTopic? =
+		fourPdaRepository.detectTopic(input)
+
+	suspend fun searchFourPdaTopics(query: String): List<FourPdaCrawlerTopic> =
+		fourPdaRepository.searchTopics(query)
+
+	fun saveFourPdaTopicBinding(binding: FourPdaTopicBinding) {
+		val clean = binding.normalized()
+		if (clean.packageName.isBlank() || clean.topicId <= 0L) {
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_invalid)))
+			return
+		}
+		val current = prefs.fourPdaTopicBindings.get().toMutableMap()
+		current[clean.packageName] = clean.copy(updatedAt = System.currentTimeMillis())
+		prefs.setFourPdaTopicBindings(current)
+		fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
+		val appName = fullAppsList.find { it.packageName == clean.packageName }?.name ?: clean.packageName
+		snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_saved, appName)))
+	}
+
+	fun removeFourPdaTopicBinding(packageName: String) {
+		val current = prefs.fourPdaTopicBindings.get().toMutableMap()
+		if (current.remove(packageName) != null) {
+			prefs.setFourPdaTopicBindings(current)
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_removed)))
+		}
+	}
 
 	fun refresh(load: Boolean = true) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
 		if (load) _state.value = buildLoadingState()

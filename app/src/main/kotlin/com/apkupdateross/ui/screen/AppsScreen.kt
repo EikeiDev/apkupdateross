@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.apkupdateross.R
+import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.data.ui.AppInstalled
 import com.apkupdateross.data.ui.AppsUiState
 import com.apkupdateross.ui.component.AppScreen
@@ -59,6 +60,7 @@ import com.apkupdateross.ui.component.DefaultErrorScreen
 import com.apkupdateross.ui.component.ExcludeAppStoreIcon
 import com.apkupdateross.ui.component.ExcludeDisabledIcon
 import com.apkupdateross.ui.component.ExcludeSystemIcon
+import com.apkupdateross.ui.component.FourPdaTopicBindingDialog
 import com.apkupdateross.ui.component.GridItem
 import com.apkupdateross.ui.component.InstalledGrid
 import com.apkupdateross.ui.component.InstalledItem
@@ -85,8 +87,11 @@ fun AppsScreen(
 	val swipeIgnoreEnabled by viewModel.swipeIgnoreEnabled.collectAsStateWithLifecycle()
 	val swipeIgnoreDirection by viewModel.swipeIgnoreDirection.collectAsStateWithLifecycle()
 	val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
+	val fourPdaBindings by viewModel.fourPdaTopicBindings.collectAsStateWithLifecycle()
+	val fourPdaEnabled = viewModel.isFourPdaEnabled()
 	val context = LocalContext.current
 	var pendingBackupApp by remember { mutableStateOf<AppInstalled?>(null) }
+	var bindingTargetApp by remember { mutableStateOf<AppInstalled?>(null) }
 	val requestStoragePermission = rememberStoragePermissionAction {
 		pendingBackupApp?.let { viewModel.backupApk(it) }
 		pendingBackupApp = null
@@ -163,12 +168,17 @@ fun AppsScreen(
 									}
 								)
 							} else {
+								val appBinding = fourPdaBindings[app.packageName]
 								InstalledItem(
 									app = app,
 									compactMode = compactMode,
 									onIgnore = { viewModel.ignore(app.packageName) },
 									onCheckUpdate = onCheckAppUpdates,
-									onBackupApk = backupAction
+									onBackupApk = backupAction,
+									fourPdaBinding = appBinding,
+									onBindFourPda = if (fourPdaEnabled || appBinding != null) {
+										{ bindingTargetApp = it }
+									} else null
 								)
 							}
 						}
@@ -176,6 +186,29 @@ fun AppsScreen(
 				}
 			}
 		}
+	}
+
+	bindingTargetApp?.let { targetApp ->
+		val existing = fourPdaBindings[targetApp.packageName]
+			?: FourPdaTopicBinding(packageName = targetApp.packageName)
+		FourPdaTopicBindingDialog(
+			initial = existing,
+			appNameHint = targetApp.name,
+			lockPackageName = true,
+			onDetectTopic = viewModel::detectFourPdaTopic,
+			onSearchTopics = viewModel::searchFourPdaTopics,
+			onDismiss = { bindingTargetApp = null },
+			onSave = { binding ->
+				viewModel.saveFourPdaTopicBinding(binding)
+				bindingTargetApp = null
+			},
+			onRemove = if (existing.topicId > 0L) {
+				{
+					viewModel.removeFourPdaTopicBinding(targetApp.packageName)
+					bindingTargetApp = null
+				}
+			} else null
+		)
 	}
 }
 

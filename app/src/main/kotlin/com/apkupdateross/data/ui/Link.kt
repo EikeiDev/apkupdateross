@@ -14,7 +14,10 @@ sealed class Link {
         val sha256: String? = null,
         val resolveUrl: (suspend () -> String)? = null,
         val requestHeaders: Map<String, String> = emptyMap(),
-        val partUrls: List<String> = emptyList()
+        val partUrls: List<String> = emptyList(),
+        val fourPdaTopicId: Long = 0L,
+        val fourPdaAttachId: Long = 0L,
+        val fourPdaPostId: Long = 0L
     ): Link()
     data class BrowserDownload(
         val pageUrl: String,

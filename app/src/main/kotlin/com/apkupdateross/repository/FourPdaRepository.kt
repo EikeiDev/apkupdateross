@@ -7,6 +7,8 @@ import com.apkupdateross.data.fourpda.FourPdaBuildPreference
 import com.apkupdateross.data.fourpda.FourPdaCrawlerAttachment
 import com.apkupdateross.data.fourpda.FourPdaCrawlerReleaseLink
 import com.apkupdateross.data.fourpda.FourPdaCrawlerTopic
+import com.apkupdateross.data.fourpda.FourPdaCrowdsourceFileRequest
+import com.apkupdateross.data.fourpda.FourPdaCrowdsourceLinkRequest
 import com.apkupdateross.data.fourpda.FourPdaHealthResponse
 import com.apkupdateross.data.fourpda.FourPdaPostResponse
 import com.apkupdateross.data.fourpda.FourPdaSearchResponse
@@ -26,12 +28,15 @@ import com.apkupdateross.util.filterVersionTag
 import com.google.gson.Gson
 import io.github.g00fy2.versioncompare.Version
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -41,7 +46,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 class FourPdaRepository(
@@ -55,6 +63,9 @@ class FourPdaRepository(
         .build()
 
     private val postNotesCache = ConcurrentHashMap<Long, String>()
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun isMetadataSharingEnabled(): Boolean = prefs.fourPdaShareMetadata.get()
 
     suspend fun updates(apps: List<AppInstalled>) = flow {
         val baseUrl = DEFAULT_SERVER_URL
@@ -100,6 +111,7 @@ class FourPdaRepository(
         }
 
         val abis = Build.SUPPORTED_ABIS.toList()
+        val appNamesByPackage = apps.associate { it.packageName.lowercase(Locale.ROOT) to it.name }
         val candidates = mutableListOf<Triple<AppUpdate, Long, FourPdaCrawlerReleaseLink?>>()
 
         for (app in apps) {
@@ -109,22 +121,58 @@ class FourPdaRepository(
                 ?: continue
 
             val fileFilter = binding?.fileFilter.orEmpty()
+            val isMultiPackageTopic = topic.packageNames
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .size > 1
+            val scopedAttachments = if (fileFilter.isBlank() && isMultiPackageTopic) {
+                val verifiedForPkg = topic.attachments.filter {
+                    it.packageName.equals(app.packageName, ignoreCase = true)
+                }
+                if (verifiedForPkg.isNotEmpty()) {
+                    verifiedForPkg
+                } else {
+                    filterAttachmentsForPackageInMultiAppTopic(
+                        attachments = topic.attachments,
+                        targetPackageName = app.packageName,
+                        targetAppName = app.name,
+                        topicPackageNames = topic.packageNames,
+                        topicTitle = topic.title,
+                        knownAppNamesByPackage = appNamesByPackage
+                    )
+                }
+            } else {
+                topic.attachments
+            }
+
             val attachment = selectFourPdaCrawlerAttachment(
-                attachments = topic.attachments,
+                attachments = scopedAttachments,
                 supportedAbis = abis,
                 preference = preference,
                 fileFilter = fileFilter
             ) ?: continue
 
-            val candidateVersion = sequenceOf(
-                attachment.version,
-                topic.latestVersion,
-                topic.headerVersion
-            ).firstOrNull { it.isNotBlank() }.orEmpty()
-
-            if (candidateVersion.isBlank() || !isFourPdaUpdate(candidateVersion, app.version)) {
-                continue
+            val candidateVersion = if (isMultiPackageTopic) {
+                attachment.version.trim()
+            } else {
+                sequenceOf(
+                    attachment.version,
+                    topic.latestVersion,
+                    topic.headerVersion
+                ).firstOrNull { it.isNotBlank() }.orEmpty()
             }
+
+            val updateMatch = evaluateFourPdaUpdateCandidate(
+                candidateVersion = candidateVersion,
+                installedVersion = app.version,
+                remoteVersionCode = attachment.versionCode,
+                installedVersionCode = app.versionCode,
+                installedLastUpdateMs = app.lastUpdateTime,
+                headerEditedAtSec = topic.headerEditedAt,
+                attachmentUploadedAt = attachment.uploadedAt,
+                isDirectHeaderAttachment = topic.releaseLinks.none { it.postId == attachment.postId && it.postId > 0L }
+            ) ?: continue
 
             val matchingLink = if (attachment.postId > 0L) {
                 topic.releaseLinks.firstOrNull { it.postId == attachment.postId }
@@ -143,7 +191,11 @@ class FourPdaRepository(
                     link = attachment.downloadUrl,
                     size = attachment.sizeBytes,
                     expectedPackageName = app.packageName,
-                    partUrls = attachment.partUrls.orEmpty()
+                    sha256 = attachment.sha256.takeIf { it.isNotBlank() },
+                    partUrls = attachment.partUrls.orEmpty(),
+                    fourPdaTopicId = topic.topicId,
+                    fourPdaAttachId = attachment.attachId,
+                    fourPdaPostId = attachment.postId
                 )
             } else {
                 Link.Empty
@@ -157,7 +209,7 @@ class FourPdaRepository(
 
             val choices = if (loggedIn && preference == FourPdaBuildPreference.ASK) {
                 buildFourPdaDownloadChoices(
-                    attachments = topic.attachments,
+                    attachments = scopedAttachments,
                     supportedAbis = abis,
                     expectedPackageName = app.packageName,
                     topicId = topic.topicId,
@@ -167,19 +219,25 @@ class FourPdaRepository(
                 emptyList()
             }
 
+            val headerDateHint = if (updateMatch.isHeaderReupload && updateMatch.updatedAtMs > 0L) {
+                "4PDA header updated: ${formatFourPdaDate(updateMatch.updatedAtMs)}"
+            } else {
+                ""
+            }
+
             val update = AppUpdate(
                 name = app.name.ifBlank { topic.title },
                 packageName = app.packageName,
-                version = candidateVersion,
+                version = updateMatch.displayVersion,
                 oldVersion = app.version,
-                versionCode = 0L,
+                versionCode = attachment.versionCode,
                 oldVersionCode = app.versionCode,
                 source = FourPdaSource,
                 iconUri = topic.iconUrl.takeIf(String::isNotBlank)?.let(Uri::parse) ?: app.iconUri,
                 link = link,
                 sourceUrl = topic.topicUrl.ifBlank { "https://4pda.to/forum/index.php?showtopic=${topic.topicId}" },
                 releaseUrl = releaseUrl,
-                whatsNew = "",
+                whatsNew = headerDateHint,
                 total = attachment.sizeBytes,
                 releaseType = initialReleaseType,
                 downloadChoices = choices
@@ -267,8 +325,12 @@ class FourPdaRepository(
                 Link.Url(
                     link = attachment.downloadUrl,
                     size = attachment.sizeBytes,
-                    expectedPackageName = topic.packageNames.firstOrNull(),
-                    partUrls = attachment.partUrls.orEmpty()
+                    expectedPackageName = attachment.packageName.ifBlank { topic.packageNames.firstOrNull().orEmpty() }.takeIf { it.isNotBlank() },
+                    sha256 = attachment.sha256.takeIf { it.isNotBlank() },
+                    partUrls = attachment.partUrls.orEmpty(),
+                    fourPdaTopicId = topic.topicId,
+                    fourPdaAttachId = attachment.attachId,
+                    fourPdaPostId = attachment.postId
                 )
             } else {
                 Link.Empty
@@ -297,7 +359,7 @@ class FourPdaRepository(
                 packageName = packageName,
                 version = version.ifBlank { "4PDA" },
                 oldVersion = "?",
-                versionCode = 0L,
+                versionCode = attachment?.versionCode ?: 0L,
                 oldVersionCode = 0L,
                 source = FourPdaSource,
                 iconUri = topic.iconUrl.takeIf(String::isNotBlank)?.let(Uri::parse) ?: Uri.EMPTY,
@@ -335,6 +397,61 @@ class FourPdaRepository(
     suspend fun detectTopic(input: String): FourPdaCrawlerTopic? = withContext(Dispatchers.IO) {
         val topicId = parseFourPdaTopicId(input) ?: return@withContext null
         runCatching { fetchTopic(DEFAULT_SERVER_URL, topicId, refresh = false) }.getOrNull()
+    }
+
+    suspend fun searchTopics(query: String, limit: Int = 15): List<FourPdaCrawlerTopic> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        runCatching {
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val body = getJson("$DEFAULT_SERVER_URL/api/v1/search?q=$encoded&limit=${limit.coerceIn(1, 30)}")
+            gson.fromJson(body, FourPdaSearchResponse::class.java)?.items.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    fun submitCrowdsourcedFileAsync(request: FourPdaCrowdsourceFileRequest) {
+        if (!prefs.fourPdaShareMetadata.get()) return
+        if (request.attachId <= 0L || request.packageName.isBlank()) return
+        backgroundScope.launch {
+            runCatching {
+                val payload = gson.toJson(request)
+                val httpRequest = Request.Builder()
+                    .url("$DEFAULT_SERVER_URL/api/v1/crowdsource/file")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Accept", "application/json")
+                    .build()
+                apiClient.newCall(httpRequest).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.d(TAG, "Crowdsource file report returned HTTP ${resp.code}")
+                    }
+                }
+            }.onFailure { err ->
+                Log.d(TAG, "Crowdsource file report skipped: ${err.message}")
+            }
+        }
+    }
+
+    fun submitManualLinkAsync(packageName: String, topicId: Long) {
+        if (!prefs.fourPdaShareMetadata.get()) return
+        val pkg = packageName.trim()
+        if (pkg.isBlank() || topicId <= 0L) return
+        backgroundScope.launch {
+            runCatching {
+                val payload = gson.toJson(FourPdaCrowdsourceLinkRequest(packageName = pkg, topicId = topicId))
+                val httpRequest = Request.Builder()
+                    .url("$DEFAULT_SERVER_URL/api/v1/crowdsource/link")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Accept", "application/json")
+                    .build()
+                apiClient.newCall(httpRequest).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.d(TAG, "Crowdsource link report returned HTTP ${resp.code}")
+                    }
+                }
+            }.onFailure { err ->
+                Log.d(TAG, "Crowdsource link report skipped: ${err.message}")
+            }
+        }
     }
 
     suspend fun checkServerHealth(): Result<FourPdaHealthResponse> =
@@ -410,6 +527,7 @@ class FourPdaRepository(
 }
 
 private val TOPIC_ID_URL_REGEX = Regex("""showtopic=(\d+)""", RegexOption.IGNORE_CASE)
+private val ATTACH_ID_URL_REGEX = Regex("""/dl/post/(\d+)/""", RegexOption.IGNORE_CASE)
 private val FOURPDA_POST_TYPE_LINE_REGEX = Regex(
     """^\s*тип\s*:\s*(.+?)\s*$""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
@@ -427,6 +545,14 @@ private val FOURPDA_PRERELEASE_RU_REGEX = Regex(
     RegexOption.IGNORE_CASE
 )
 
+private const val HEADER_REUPLOAD_GRACE_MS = 6L * 60L * 60L * 1000L
+
+internal data class FourPdaUpdateMatch(
+    val displayVersion: String,
+    val isHeaderReupload: Boolean = false,
+    val updatedAtMs: Long = 0L
+)
+
 internal fun parseFourPdaTopicId(input: String): Long? {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return null
@@ -434,11 +560,103 @@ internal fun parseFourPdaTopicId(input: String): Long? {
     return TOPIC_ID_URL_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
 }
 
+internal fun parseFourPdaAttachId(url: String): Long =
+    ATTACH_ID_URL_REGEX.find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
+
 internal fun isFourPdaUpdate(remoteVersion: String, installedVersion: String): Boolean {
     val remoteClean = filterVersionTag(remoteVersion.trim())
     val installedClean = filterVersionTag(installedVersion.trim())
     if (remoteClean.isBlank() || installedClean.isBlank()) return false
     return runCatching { Version(remoteClean) > Version(installedClean) }.getOrDefault(false)
+}
+
+internal fun areFourPdaVersionsEqual(remoteVersion: String, installedVersion: String): Boolean {
+    val remoteClean = filterVersionTag(remoteVersion.trim())
+    val installedClean = filterVersionTag(installedVersion.trim())
+    if (remoteClean.isBlank() || installedClean.isBlank()) return false
+    return runCatching { Version(remoteClean) == Version(installedClean) }.getOrDefault(
+        remoteClean.equals(installedClean, ignoreCase = true)
+    )
+}
+
+internal fun parseFourPdaUploadedAtMillis(raw: String): Long {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return 0L
+    val patterns = listOf("dd.MM.yyyy HH:mm", "dd.MM.yyyy, HH:mm", "dd.MM.yyyy")
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }.parse(trimmed)?.time
+        }.getOrNull()
+        if (parsed != null && parsed > 0L) return parsed
+    }
+    return 0L
+}
+
+internal fun formatFourPdaDate(epochMs: Long): String = runCatching {
+    SimpleDateFormat("dd.MM.yyyy", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date(epochMs))
+}.getOrDefault("")
+
+internal fun evaluateFourPdaUpdateCandidate(
+    candidateVersion: String,
+    installedVersion: String,
+    remoteVersionCode: Long = 0L,
+    installedVersionCode: Long = 0L,
+    installedLastUpdateMs: Long = 0L,
+    headerEditedAtSec: Long = 0L,
+    attachmentUploadedAt: String = "",
+    isDirectHeaderAttachment: Boolean = false
+): FourPdaUpdateMatch? {
+    val trimmedCandidate = candidateVersion.trim()
+
+    // 1. Authoritative versionCode comparison from crowdsourced APK metadata
+    if (remoteVersionCode > 0L && installedVersionCode > 0L) {
+        if (remoteVersionCode > installedVersionCode) {
+            return FourPdaUpdateMatch(
+                displayVersion = trimmedCandidate.ifBlank { installedVersion.ifBlank { remoteVersionCode.toString() } }
+            )
+        }
+        if (remoteVersionCode < installedVersionCode) {
+            return null
+        }
+    }
+
+    // 2. Standard semantic version comparison
+    if (trimmedCandidate.isNotBlank() && isFourPdaUpdate(trimmedCandidate, installedVersion)) {
+        return FourPdaUpdateMatch(displayVersion = trimmedCandidate)
+    }
+
+    // 3. Same-version silent reupload detection via post_upd / attachment timestamp
+    //    Only triggers when versionCode is not known to be identical (remoteVersionCode == 0)
+    if (remoteVersionCode <= 0L &&
+        trimmedCandidate.isNotBlank() &&
+        installedLastUpdateMs > 0L &&
+        areFourPdaVersionsEqual(trimmedCandidate, installedVersion)
+    ) {
+        val attTimeMs = parseFourPdaUploadedAtMillis(attachmentUploadedAt)
+        val headerTimeMs = if (headerEditedAtSec > 0L) headerEditedAtSec * 1000L else 0L
+        val effectiveTimeMs = when {
+            attTimeMs > 0L && isDirectHeaderAttachment && headerTimeMs > attTimeMs -> headerTimeMs
+            attTimeMs > 0L -> attTimeMs
+            isDirectHeaderAttachment -> headerTimeMs
+            else -> 0L
+        }
+        if (effectiveTimeMs > installedLastUpdateMs + HEADER_REUPLOAD_GRACE_MS) {
+            val dateTag = formatFourPdaDate(effectiveTimeMs)
+            val label = if (dateTag.isNotBlank()) "$trimmedCandidate ($dateTag)" else trimmedCandidate
+            return FourPdaUpdateMatch(
+                displayVersion = label,
+                isHeaderReupload = true,
+                updatedAtMs = effectiveTimeMs
+            )
+        }
+    }
+
+    return null
 }
 
 internal fun selectFourPdaCrawlerAttachment(
@@ -509,8 +727,12 @@ internal fun buildFourPdaDownloadChoices(
             link = Link.Url(
                 link = item.downloadUrl,
                 size = item.sizeBytes,
-                expectedPackageName = expectedPackageName,
-                partUrls = item.partUrls.orEmpty()
+                expectedPackageName = item.packageName.ifBlank { expectedPackageName.orEmpty() }.takeIf { it.isNotBlank() },
+                sha256 = item.sha256.takeIf { it.isNotBlank() },
+                partUrls = item.partUrls.orEmpty(),
+                fourPdaTopicId = topicId,
+                fourPdaAttachId = item.attachId,
+                fourPdaPostId = item.postId
             ),
             version = item.version,
             sizeBytes = item.sizeBytes,
@@ -574,3 +796,132 @@ private fun filterInstallableAttachments(
             (regex != null && regex.containsMatchIn(item.fileName))
     }.ifEmpty { installables }
 }
+
+private val MULTI_APP_STOP_WORDS = setOf(
+    "com", "org", "net", "app", "apps", "android", "mobile", "client", "free",
+    "pro", "mod", "lite", "beta", "alpha", "new", "official", "plus", "mini",
+    "for", "the", "and", "base", "split", "universal", "noarch", "arm64", "v8a",
+    "v7a", "armeabi", "x86", "apk", "apks", "xapk", "apkm", "zip", "rar"
+)
+
+private val WORD_SPLIT_REGEX = Regex("""[^\p{L}0-9]+""")
+
+/**
+ * Splits attachments belonging to a shared multi-package 4PDA topic (e.g. AppGallery + HMS Core
+ * in one thread) so each installed app only sees and compares its own APK uploads.
+ */
+internal fun filterAttachmentsForPackageInMultiAppTopic(
+    attachments: List<FourPdaCrawlerAttachment>,
+    targetPackageName: String,
+    targetAppName: String,
+    topicPackageNames: List<String>,
+    topicTitle: String = "",
+    knownAppNamesByPackage: Map<String, String> = emptyMap()
+): List<FourPdaCrawlerAttachment> {
+    if (attachments.isEmpty()) return emptyList()
+    val targetPkg = targetPackageName.trim().lowercase(Locale.ROOT)
+    val otherPkgs = topicPackageNames
+        .map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotEmpty() && it != targetPkg }
+        .distinct()
+    if (otherPkgs.isEmpty()) return attachments
+
+    val targetPkgSegments = targetPkg.split('.').filter { it.length >= 3 && it !in MULTI_APP_STOP_WORDS }.toSet()
+    val otherPkgSegmentsAll = otherPkgs.flatMap { it.split('.') }.filter { it.length >= 3 && it !in MULTI_APP_STOP_WORDS }.toSet()
+
+    val targetUniquePkgTokens = targetPkgSegments - otherPkgSegmentsAll
+    val otherUniquePkgTokens = otherPkgSegmentsAll - targetPkgSegments
+
+    val targetNamePhrase = normalizeAppLabel(targetAppName)
+    val targetNameCompact = targetNamePhrase.replace(" ", "")
+    val targetNameWords = targetNamePhrase.split(' ').filter { it.length >= 3 && it !in MULTI_APP_STOP_WORDS }
+
+    val otherNamePhrases = buildList {
+        otherPkgs.forEach { otherPkg ->
+            knownAppNamesByPackage[otherPkg]?.let { add(normalizeAppLabel(it)) }
+        }
+        // If topicTitle names a different primary app (e.g. "AppGallery (Huawei)" while target is "HMS Core"),
+        // include its main title before parentheses as a foreign hint.
+        val primaryTitle = normalizeAppLabel(topicTitle.substringBefore('(').substringBefore('['))
+        if (primaryTitle.length >= 3 &&
+            primaryTitle != targetNamePhrase &&
+            !primaryTitle.contains(targetNamePhrase) &&
+            !targetNamePhrase.contains(primaryTitle)
+        ) {
+            add(primaryTitle)
+        }
+    }.filter { it.length >= 3 && it != targetNamePhrase }.distinct()
+
+    fun matchesPackageExact(fileName: String, pkg: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        var start = 0
+        while (true) {
+            val idx = lower.indexOf(pkg, start)
+            if (idx < 0) return false
+            val beforeOk = idx == 0 || !lower[idx - 1].isLetterOrDigit() && lower[idx - 1] != '_' && lower[idx - 1] != '.'
+            val end = idx + pkg.length
+            val afterOk = end == lower.length || !lower[end].isLetterOrDigit() && lower[end] != '_' && lower[end] != '.'
+            if (beforeOk && afterOk) return true
+            start = idx + 1
+        }
+    }
+
+    fun matchesPhraseOrTokens(
+        fileWords: Set<String>,
+        fileCompact: String,
+        phrase: String,
+        words: List<String>,
+        uniquePkgTokens: Set<String>
+    ): Boolean {
+        val compact = phrase.replace(" ", "")
+        if (compact.length >= 4 && fileCompact.contains(compact)) return true
+        if (words.isNotEmpty() && words.all { it in fileWords }) return true
+        if (uniquePkgTokens.any { token -> token in fileWords || (token.length >= 4 && fileCompact.contains(token)) }) {
+            return true
+        }
+        return false
+    }
+
+    val matchedTarget = mutableListOf<FourPdaCrawlerAttachment>()
+    var anyForeign = false
+
+    for (att in attachments) {
+        val rawName = att.fileName
+        if (matchesPackageExact(rawName, targetPkg)) {
+            matchedTarget.add(att)
+            continue
+        }
+        if (otherPkgs.any { matchesPackageExact(rawName, it) }) {
+            anyForeign = true
+            continue
+        }
+
+        val stem = rawName.substringBeforeLast('.')
+        val normFile = WORD_SPLIT_REGEX.replace(stem.lowercase(Locale.ROOT), " ").trim()
+        val fileWords = normFile.split(' ').filter { it.isNotEmpty() }.toSet()
+        val fileCompact = normFile.replace(" ", "")
+
+        val isTarget = matchesPhraseOrTokens(fileWords, fileCompact, targetNamePhrase, targetNameWords, targetUniquePkgTokens)
+        val isForeign = otherNamePhrases.any { otherPhrase ->
+            val otherWords = otherPhrase.split(' ').filter { it.length >= 3 && it !in MULTI_APP_STOP_WORDS }
+            matchesPhraseOrTokens(fileWords, fileCompact, otherPhrase, otherWords, emptySet())
+        } || otherUniquePkgTokens.any { token ->
+            token in fileWords || (token.length >= 4 && fileCompact.contains(token))
+        }
+
+        when {
+            isTarget && !isForeign -> matchedTarget.add(att)
+            isForeign && !isTarget -> anyForeign = true
+            isTarget -> matchedTarget.add(att)
+        }
+    }
+
+    return when {
+        matchedTarget.isNotEmpty() -> matchedTarget
+        anyForeign -> emptyList()
+        else -> attachments
+    }
+}
+
+private fun normalizeAppLabel(raw: String): String =
+    WORD_SPLIT_REGEX.replace(raw.lowercase(Locale.ROOT), " ").trim()

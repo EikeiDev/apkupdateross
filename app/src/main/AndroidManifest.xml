@@ -87,5 +87,11 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@style/Theme.APKUpdaterOSS.CloudflareDialog" />
+
+        <activity
+            android:name=".ui.activity.FourPdaLoginActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.APKUpdaterOSS.CloudflareDialog" />
     </application>
 </manifest>

@@ -9,12 +9,14 @@ import com.apkupdateross.R
 import com.apkupdateross.ui.screen.MainScreen
 import com.apkupdateross.ui.component.TvModeProvider
 import com.apkupdateross.util.ApkMirrorChallengeCoordinator
+import com.apkupdateross.util.FourPdaAuthCoordinator
 import com.apkupdateross.util.LocaleHelper
 import org.koin.android.ext.android.inject
 
 
 class MainActivity : ComponentActivity() {
 	private val apkMirrorChallengeCoordinator: ApkMirrorChallengeCoordinator by inject()
+	private val fourPdaAuthCoordinator: FourPdaAuthCoordinator by inject()
 
 	override fun attachBaseContext(newBase: Context) {
 		val lang = runCatching {
@@ -38,9 +40,11 @@ class MainActivity : ComponentActivity() {
 	override fun onResume() {
 		super.onResume()
 		apkMirrorChallengeCoordinator.attach(this)
+		fourPdaAuthCoordinator.attach(this)
 	}
 
 	override fun onPause() {
+		fourPdaAuthCoordinator.detach(this)
 		apkMirrorChallengeCoordinator.detach(this)
 		super.onPause()
 	}

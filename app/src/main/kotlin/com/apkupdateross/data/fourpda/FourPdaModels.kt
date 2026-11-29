@@ -35,7 +35,12 @@ data class FourPdaCrawlerAttachment(
     val version: String = "",
     val isMod: Boolean = false,
     val abi: String = "",
-    val partUrls: List<String> = emptyList()
+    val partUrls: List<String> = emptyList(),
+    val packageName: String = "",
+    val versionCode: Long = 0L,
+    val minSdk: Int = 0,
+    val sha256: String = "",
+    val verifiedReports: Int = 0
 )
 
 data class FourPdaCrawlerReleaseLink(
@@ -58,9 +63,28 @@ data class FourPdaCrawlerTopic(
     val packageNames: List<String> = emptyList(),
     val releaseLinks: List<FourPdaCrawlerReleaseLink> = emptyList(),
     val attachments: List<FourPdaCrawlerAttachment> = emptyList(),
+    val headerEditedAt: Long = 0L,
     val status: String = "",
     val lastCheckedAt: Long = 0L,
     val updatedAt: Long = 0L
+)
+
+data class FourPdaCrowdsourceFileRequest(
+    val attachId: Long,
+    val packageName: String,
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val topicId: Long = 0L,
+    val postId: Long = 0L,
+    val minSdk: Int = 0,
+    val fileSize: Long = 0L,
+    val sha256: String = "",
+    val abi: String = ""
+)
+
+data class FourPdaCrowdsourceLinkRequest(
+    val packageName: String,
+    val topicId: Long
 )
 
 data class FourPdaUpdatesRequest(
@@ -96,7 +120,9 @@ data class FourPdaHealthIndex(
     val activeTopics: Int = 0,
     val pendingTopics: Int = 0,
     val indexedPackages: Int = 0,
-    val trackedForums: Int = 0
+    val trackedForums: Int = 0,
+    val crowdsourcedFiles: Int = 0,
+    val crowdsourcedLinks: Int = 0
 )
 
 data class FourPdaAuthChallenge(

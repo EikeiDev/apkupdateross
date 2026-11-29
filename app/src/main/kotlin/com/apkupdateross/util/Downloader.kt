@@ -29,7 +29,8 @@ class Downloader(
     private val dir: File,
     private val apkMirrorSession: ApkMirrorSession,
     private val apkMirrorChallengeCoordinator: ApkMirrorChallengeCoordinator,
-    private val fourPdaSession: FourPdaSession
+    private val fourPdaSession: FourPdaSession,
+    private val fourPdaAuthCoordinator: FourPdaAuthCoordinator? = null
 ) {
 
     init {
@@ -202,6 +203,7 @@ class Downloader(
     ): ActiveResponse {
         var verifiedUrl: String? = null
         var verificationAttempts = 0
+        var fourPdaAuthAttempts = 0
 
         while (true) {
             try {
@@ -215,6 +217,30 @@ class Downloader(
                 }
                 val responseUrl = response.request.url.toString()
                 val isApkMirrorRequest = isApkMirrorUrl(url) || isApkMirrorUrl(responseUrl)
+                val isFourPdaRequest = isFourPdaUrl(url) || isFourPdaUrl(responseUrl)
+
+                if (isFourPdaRequest && isFourPdaExpiredDownloadResponse(
+                        httpCode = response.code,
+                        contentType = response.header("Content-Type"),
+                        finalUrl = responseUrl
+                    )
+                ) {
+                    val code = response.code
+                    val wasLoggedIn = fourPdaSession.isLoggedIn()
+                    response.close()
+                    unregisterCall(id, call)
+                    if (fourPdaAuthAttempts >= MAX_FOURPDA_AUTH_ATTEMPTS || fourPdaAuthCoordinator == null) {
+                        throw NonRetryableDownloadException("4PDA session expired or sign-in required (HTTP $code)")
+                    }
+                    val loginResult = fourPdaAuthCoordinator.requestLogin(sessionExpired = wasLoggedIn)
+                        ?: throw NonRetryableDownloadException("4PDA sign-in required; open APKUpdater OSS to sign in")
+                    if (loginResult.cookies.isBlank()) {
+                        throw NonRetryableDownloadException("4PDA sign-in did not produce session cookies")
+                    }
+                    fourPdaAuthAttempts++
+                    continue
+                }
+
                 if (response.code != 403 || !isApkMirrorRequest) return ActiveResponse(call, response)
 
                 val referer = request.header("Referer") ?: url
@@ -274,7 +300,7 @@ class Downloader(
                 } else if (isFourPdaUrl(resolvedUrl)) {
                     header("Accept", "*/*")
                     header("Referer", "https://4pda.to/forum/")
-                    header("User-Agent", AppUserAgent.value)
+                    header("User-Agent", fourPdaSession.userAgentOr(AppUserAgent.value))
                     fourPdaSession.cookieHeaderFor(resolvedUrl)?.let { header("Cookie", it) }
                 }
             }
@@ -391,6 +417,7 @@ private val RETRYABLE_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
 
 private const val APKMIRROR_BASE_URL = "https://www.apkmirror.com"
 private const val MAX_APKMIRROR_VERIFICATION_ATTEMPTS = 1
+private const val MAX_FOURPDA_AUTH_ATTEMPTS = 1
 private val APKMIRROR_USER_AGENT: String
     get() = AppUserAgent.value
 

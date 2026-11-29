@@ -43,6 +43,7 @@ import com.apkupdateross.util.Badger
 import com.apkupdateross.util.Clipboard
 import com.apkupdateross.util.DownloadStorage
 import com.apkupdateross.util.Downloader
+import com.apkupdateross.util.FourPdaAuthCoordinator
 import com.apkupdateross.util.FourPdaSession
 import com.apkupdateross.util.InstallLog
 import com.apkupdateross.util.LocalPackageInstaller
@@ -86,6 +87,7 @@ val mainModule = module {
 	single { ApkMirrorSession() }
 	single { ApkMirrorChallengeCoordinator(get()) }
 	single { FourPdaSession(get()) }
+	single { FourPdaAuthCoordinator(get(), get(), get()) }
 
 	single {
 		HttpLoggingInterceptor().apply {
@@ -212,7 +214,7 @@ val mainModule = module {
 		val auroraClient = OkHttpClient.Builder().followRedirects(true).cache(get()).connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).addInterceptor(dynamicTimeoutInterceptor { prefs.globalTimeoutSec.get() }).applyDynamicProxy(prefs).addUserAgentInterceptor("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36").build()
 		val apkPureClient = OkHttpClient.Builder().followRedirects(true).cache(get()).connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).addInterceptor(dynamicTimeoutInterceptor { prefs.globalTimeoutSec.get() }).applyDynamicProxy(prefs).addUserAgentInterceptor("APKPure/3.19.39 (Aegon)").build()
 		val dir = File(androidContext().cacheDir, "downloads").apply { mkdirs() }
-		Downloader(client, apkPureClient, auroraClient, dir, get(), get(), get())
+		Downloader(client, apkPureClient, auroraClient, dir, get(), get(), get(), get())
 	}
 
 	single { ApkArchiveInspector(androidContext()) }
@@ -287,7 +289,7 @@ val mainModule = module {
 
 	single { SessionInstaller(get(), get()) }
 
-	single { AppInstallExecutor(get(), get(), get(), get()) }
+	single { AppInstallExecutor(get(), get(), get(), get(), get(), get()) }
 
 	single { LocalPackageInstaller(androidContext(), get(), get(), get(), get(), get()) }
 
@@ -307,11 +309,11 @@ val mainModule = module {
 
 	viewModel { MainViewModel(get(), get(), get(), get(), get()) }
 
-	viewModel { AppsViewModel(get(), get(), get(), get(), get(), get(), androidContext()) }
+	viewModel { AppsViewModel(get(), get(), get(), get(), get(), get(), get(), androidContext()) }
 
 	viewModel { UpdatesViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
-	viewModel { SettingsViewModel(get(), get(), WorkManager.getInstance(get()), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+	viewModel { SettingsViewModel(get(), get(), WorkManager.getInstance(get()), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
 	viewModel { SearchViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 

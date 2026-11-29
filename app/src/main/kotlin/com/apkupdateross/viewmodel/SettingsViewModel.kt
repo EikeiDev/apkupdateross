@@ -37,6 +37,7 @@ import com.apkupdateross.ui.theme.THEME_MODE_CUSTOM
 import com.apkupdateross.ui.theme.normalizeHexColor
 import com.apkupdateross.util.Clipboard
 import com.apkupdateross.util.Downloader
+import com.apkupdateross.util.FourPdaAuthCoordinator
 import com.apkupdateross.util.FourPdaSession
 import com.apkupdateross.util.LocaleHelper
 import com.apkupdateross.util.LocalPackageInstaller
@@ -92,7 +93,8 @@ class SettingsViewModel(
 	private val fourPdaSession: FourPdaSession,
 	private val fourPdaAuthClient: FourPdaAuthClient,
 	private val fourPdaRepository: FourPdaRepository,
-	private val playRepository: PlayRepository
+	private val playRepository: PlayRepository,
+	private val fourPdaAuthCoordinator: FourPdaAuthCoordinator
 ) : ViewModel() {
 
 	private companion object {
@@ -121,7 +123,8 @@ class SettingsViewModel(
 			"proxyUsername",
 			"proxyPassword",
 			"fourPdaCookies",
-			"fourPdaUserId"
+			"fourPdaUserId",
+			"fourPdaUserAgent"
 		)
 	}
 
@@ -334,6 +337,8 @@ class SettingsViewModel(
 	fun setUseSamsungGalaxyStore(b: Boolean) = prefs.useSamsungGalaxyStore.put(b)
 	fun getUse4pda() = prefs.use4pda.get()
 	fun setUse4pda(b: Boolean) = prefs.use4pda.put(b)
+	fun getFourPdaShareMetadata() = prefs.fourPdaShareMetadata.get()
+	fun setFourPdaShareMetadata(b: Boolean) = prefs.fourPdaShareMetadata.put(b)
 	fun getFourPdaBuildPreference() = prefs.fourPdaBuildPreference.get().coerceIn(0, 2)
 	fun setFourPdaBuildPreference(index: Int) = prefs.fourPdaBuildPreference.put(index.coerceIn(0, 2))
 
@@ -353,8 +358,12 @@ class SettingsViewModel(
 		return result
 	}
 
+	fun openFourPdaWebLogin(context: Context) {
+		fourPdaAuthCoordinator.launchLoginFromUi(context)
+	}
+
 	fun logoutFourPda() {
-		fourPdaSession.clear()
+		fourPdaSession.clear(clearWebViewAuthCookies = true)
 		snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_logout_success)))
 	}
 
@@ -391,6 +400,9 @@ class SettingsViewModel(
 	suspend fun detectFourPdaTopic(input: String): FourPdaCrawlerTopic? =
 		fourPdaRepository.detectTopic(input)
 
+	suspend fun searchFourPdaTopics(query: String): List<FourPdaCrawlerTopic> =
+		fourPdaRepository.searchTopics(query)
+
 	fun saveFourPdaTopicBinding(binding: FourPdaTopicBinding) {
 		val clean = binding.normalized()
 		if (clean.packageName.isBlank() || clean.topicId <= 0L) {
@@ -400,6 +412,7 @@ class SettingsViewModel(
 		val current = prefs.fourPdaTopicBindings.get().toMutableMap()
 		current[clean.packageName] = clean.copy(updatedAt = System.currentTimeMillis())
 		prefs.setFourPdaTopicBindings(current)
+		fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
 	}
 
 	fun removeFourPdaTopicBinding(packageName: String) {

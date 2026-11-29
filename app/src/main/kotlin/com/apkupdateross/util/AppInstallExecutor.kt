@@ -2,6 +2,7 @@ package com.apkupdateross.util
 
 import android.os.Build
 import com.apkupdateross.R
+import com.apkupdateross.data.fourpda.FourPdaCrowdsourceFileRequest
 import com.apkupdateross.data.ui.AppInstallProgress
 import com.apkupdateross.data.ui.InstallFailureReason
 import com.apkupdateross.data.ui.Link
@@ -12,10 +13,13 @@ import com.apkupdateross.data.ui.resolvedUrl
 import com.apkupdateross.data.ui.totalSize
 import com.apkupdateross.data.ui.validationPackageName
 import com.apkupdateross.data.ui.validationSize
+import com.apkupdateross.repository.FourPdaRepository
+import com.apkupdateross.repository.parseFourPdaAttachId
 import com.aurora.gplayapi.model.AppFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
 
 enum class InstallMethod {
 	SESSION,
@@ -49,7 +53,9 @@ class AppInstallExecutor(
 	private val downloader: Downloader,
 	private val installer: SessionInstaller,
 	private val installLog: InstallLog,
-	private val stringer: Stringer
+	private val stringer: Stringer,
+	private val apkArchiveInspector: ApkArchiveInspector? = null,
+	private val fourPdaRepository: FourPdaRepository? = null
 ) {
 
 	suspend fun execute(
@@ -189,6 +195,13 @@ class AppInstallExecutor(
 		} else {
 			installer.validateApkFile(result.file, validationPackage, link.sha256, validationSize)
 		}
+		reportFourPdaApkIfNeeded(
+			link = link,
+			url = url,
+			file = result.file,
+			isSplitArchive = isSplitPackage,
+			isDirectAttachmentFile = true
+		)
 
 		val total = link.totalSize(result.contentLength, result.file.length())
 		if (emitProgress && method != InstallMethod.ROOT) {
@@ -279,6 +292,13 @@ class AppInstallExecutor(
 			when (extracted) {
 				is ExtractedPackage.SingleApk -> {
 					installer.validateApkFile(extracted.apk, validationPackage, null, 0L)
+					reportFourPdaApkIfNeeded(
+						link = link,
+						url = resolvedUrl,
+						file = extracted.apk,
+						isSplitArchive = false,
+						isDirectAttachmentFile = false
+					)
 					val total = extracted.apk.length()
 					if (emitProgress && method != InstallMethod.ROOT) {
 						installLog.emitProgress(AppInstallProgress(id, 0L, total))
@@ -301,6 +321,13 @@ class AppInstallExecutor(
 				}
 				is ExtractedPackage.SplitArchive -> {
 					installer.validateSplitPackageFile(extracted.archive, validationPackage)
+					reportFourPdaApkIfNeeded(
+						link = link,
+						url = resolvedUrl,
+						file = extracted.archive,
+						isSplitArchive = true,
+						isDirectAttachmentFile = false
+					)
 					val total = extracted.archive.length()
 					if (emitProgress && method != InstallMethod.ROOT) {
 						installLog.emitProgress(AppInstallProgress(id, 0L, total))
@@ -323,6 +350,18 @@ class AppInstallExecutor(
 				}
 				is ExtractedPackage.MultipleApks -> {
 					installer.validateApkSet(extracted.apks, validationPackage)
+					val baseApk = extracted.apks.firstOrNull {
+						it.name.contains("base", ignoreCase = true)
+					} ?: extracted.apks.firstOrNull()
+					if (baseApk != null) {
+						reportFourPdaApkIfNeeded(
+							link = link,
+							url = resolvedUrl,
+							file = baseApk,
+							isSplitArchive = false,
+							isDirectAttachmentFile = false
+						)
+					}
 					val total = extracted.apks.sumOf { it.length() }
 					if (emitProgress && method != InstallMethod.ROOT) {
 						installLog.emitProgress(AppInstallProgress(id, 0L, total))
@@ -347,6 +386,46 @@ class AppInstallExecutor(
 		} finally {
 			workDir.deleteRecursively()
 		}
+	}
+
+	private fun reportFourPdaApkIfNeeded(
+		link: Link.Url,
+		url: String,
+		file: File,
+		isSplitArchive: Boolean,
+		isDirectAttachmentFile: Boolean
+	) {
+		val repo = fourPdaRepository ?: return
+		val inspector = apkArchiveInspector ?: return
+		if (!repo.isMetadataSharingEnabled()) return
+		val attachId = link.fourPdaAttachId.takeIf { it > 0L }
+			?: parseFourPdaAttachId(url).takeIf { it > 0L }
+			?: parseFourPdaAttachId(link.link)
+		if (attachId <= 0L) return
+
+		// Inspect synchronously while the temporary file is still on disk, then send asynchronously
+		val meta = runCatching {
+			if (isSplitArchive) {
+				inspector.inspectSplitArchive(file, includeSha256 = isDirectAttachmentFile)
+			} else {
+				inspector.inspect(file, includeSha256 = isDirectAttachmentFile)
+			}
+		}.getOrNull() ?: return
+
+		repo.submitCrowdsourcedFileAsync(
+			FourPdaCrowdsourceFileRequest(
+				attachId = attachId,
+				packageName = meta.packageName,
+				versionName = meta.versionName.orEmpty(),
+				versionCode = meta.versionCode,
+				topicId = link.fourPdaTopicId,
+				postId = link.fourPdaPostId,
+				minSdk = meta.minSdk,
+				fileSize = if (isDirectAttachmentFile) meta.fileSize else link.size.coerceAtLeast(0L),
+				sha256 = if (isDirectAttachmentFile) meta.sha256 else "",
+				abi = meta.abi
+			)
+		)
 	}
 
 	fun localizeArchiveError(reason: ArchiveErrorReason): String = when (reason) {

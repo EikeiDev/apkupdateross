@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.apkupdateross.R
 import com.apkupdateross.data.fourpda.FourPdaCrawlerTopic
+import com.apkupdateross.data.fourpda.FourPdaMatchResultItem
 import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.repository.parseFourPdaTopicId
 import com.apkupdateross.ui.component.TvAwareTextButton as TextButton
@@ -49,6 +50,7 @@ fun FourPdaTopicBindingDialog(
     lockPackageName: Boolean = false,
     onDetectTopic: suspend (String) -> FourPdaCrawlerTopic?,
     onSearchTopics: suspend (String) -> List<FourPdaCrawlerTopic>,
+    onAutoMatch: (suspend (String, String) -> FourPdaMatchResultItem?)? = null,
     onDismiss: () -> Unit,
     onSave: (FourPdaTopicBinding) -> Unit,
     onRemove: (() -> Unit)? = null
@@ -58,21 +60,60 @@ fun FourPdaTopicBindingDialog(
             if (initial.topicId > 0L) "https://4pda.to/forum/index.php?showtopic=${initial.topicId}" else ""
         )
     }
+    var userEditedTopic by remember(initial) { mutableStateOf(false) }
     var searchQuery by remember(initial, appNameHint) {
         mutableStateOf(if (initial.topicId <= 0L) appNameHint.trim() else "")
     }
     var searchResults by remember(initial) { mutableStateOf<List<FourPdaCrawlerTopic>>(emptyList()) }
     var searching by remember(initial) { mutableStateOf(false) }
     var searchCompleted by remember(initial) { mutableStateOf(false) }
+    var autoMatching by remember(initial) { mutableStateOf(false) }
+    var matchHintRes by remember(initial) { mutableStateOf<Int?>(null) }
+    var manualSearchArmed by remember(initial) {
+        mutableStateOf(onAutoMatch == null || initial.topicId > 0L || initial.packageName.isBlank())
+    }
 
     var packageName by remember(initial) { mutableStateOf(initial.packageName) }
     var topicTitle by remember(initial) { mutableStateOf(initial.topicTitle) }
     var fileFilter by remember(initial) { mutableStateOf(initial.fileFilter) }
     var detecting by remember(initial) { mutableStateOf(false) }
 
+    LaunchedEffect(initial.packageName, initial.topicId, onAutoMatch) {
+        if (onAutoMatch == null || initial.topicId > 0L || initial.packageName.isBlank()) {
+            return@LaunchedEffect
+        }
+        autoMatching = true
+        val match = onAutoMatch(initial.packageName, appNameHint)
+        autoMatching = false
+        if (match != null) {
+            if (match.candidates.isNotEmpty()) {
+                searchResults = match.candidates
+                searchCompleted = true
+            }
+            val matched = match.matchedTopic
+            if (matched != null && !userEditedTopic) {
+                topicInput = "https://4pda.to/forum/index.php?showtopic=${matched.topicId}"
+                topicTitle = matched.title
+                matchHintRes = when {
+                    match.alreadyIndexed -> R.string.fourpda_match_in_db
+                    match.confidence == "exact_package" -> R.string.fourpda_match_by_package
+                    match.confidence == "exact_title" -> R.string.fourpda_match_by_title
+                    else -> R.string.fourpda_match_candidate
+                }
+            } else if (match.candidates.isEmpty()) {
+                manualSearchArmed = true
+            }
+        } else {
+            manualSearchArmed = true
+        }
+    }
+
     LaunchedEffect(topicInput) {
         val parsedId = parseFourPdaTopicId(topicInput) ?: return@LaunchedEffect
         if (parsedId == initial.topicId && topicTitle.isNotBlank() && packageName.isNotBlank()) {
+            return@LaunchedEffect
+        }
+        if (topicTitle.isNotBlank() && !userEditedTopic) {
             return@LaunchedEffect
         }
         delay(350)
@@ -87,7 +128,8 @@ fun FourPdaTopicBindingDialog(
         }
     }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, manualSearchArmed) {
+        if (!manualSearchArmed) return@LaunchedEffect
         val q = searchQuery.trim()
         if (q.length < 2) {
             searchResults = emptyList()
@@ -131,7 +173,10 @@ fun FourPdaTopicBindingDialog(
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = {
+                        searchQuery = it
+                        manualSearchArmed = true
+                    },
                     label = { Text(stringResource(R.string.fourpda_topic_search_label)) },
                     leadingIcon = {
                         Icon(
@@ -144,17 +189,27 @@ fun FourPdaTopicBindingDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (searching) {
+                if (autoMatching || searching) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.fourpda_topic_searching),
+                            text = stringResource(
+                                if (autoMatching) R.string.fourpda_match_auto_loading
+                                else R.string.fourpda_topic_searching
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = ApkTheme.colors.textSecondary
                         )
                     }
-                } else if (searchResults.isNotEmpty()) {
+                } else if (matchHintRes != null) {
+                    Text(
+                        text = stringResource(matchHintRes!!),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ApkTheme.colors.accent
+                    )
+                }
+                if (!autoMatching && !searching && searchResults.isNotEmpty()) {
                     Surface(
                         shape = ApkTheme.shapes.sm,
                         color = ApkTheme.colors.surfaceSecondary,
@@ -169,6 +224,7 @@ fun FourPdaTopicBindingDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
+                                            userEditedTopic = false
                                             topicInput = "https://4pda.to/forum/index.php?showtopic=${topic.topicId}"
                                             topicTitle = topic.title
                                             if (!lockPackageName && packageName.isBlank()) {
@@ -210,7 +266,11 @@ fun FourPdaTopicBindingDialog(
 
                 OutlinedTextField(
                     value = topicInput,
-                    onValueChange = { topicInput = it },
+                    onValueChange = {
+                        userEditedTopic = true
+                        matchHintRes = null
+                        topicInput = it
+                    },
                     label = { Text(stringResource(R.string.fourpda_topic_url_label)) },
                     placeholder = { Text("https://4pda.to/forum/index.php?showtopic=...") },
                     singleLine = true,

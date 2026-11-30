@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.apkupdateross.R
+import com.apkupdateross.data.fourpda.FourPdaBindAllProgress
 import com.apkupdateross.data.fourpda.FourPdaCrawlerTopic
+import com.apkupdateross.data.fourpda.FourPdaMatchResultItem
 import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.data.snack.ActionSnack
 import com.apkupdateross.data.snack.TextSnack
@@ -58,16 +60,62 @@ class AppsViewModel(
 	val swipeIgnoreEnabled = prefs.swipeIgnoreEnabledFlow
 	val swipeIgnoreDirection = prefs.swipeIgnoreDirectionFlow
 	val fourPdaTopicBindings = prefs.fourPdaTopicBindingsFlow
+	val use4pda = prefs.use4pdaFlow
+	private val _bindAllProgress = MutableStateFlow<FourPdaBindAllProgress?>(null)
+	val bindAllProgress: StateFlow<FourPdaBindAllProgress?> = _bindAllProgress.asStateFlow()
+	private var bindAllJob: Job? = null
 	private val _state = MutableStateFlow<AppsUiState>(buildLoadingState())
 	val state: StateFlow<AppsUiState> = _state.asStateFlow()
 
-	fun isFourPdaEnabled(): Boolean = prefs.use4pda.get()
+	fun isFourPdaEnabled(): Boolean = prefs.use4pdaFlow.value
 
 	suspend fun detectFourPdaTopic(input: String): FourPdaCrawlerTopic? =
 		fourPdaRepository.detectTopic(input)
 
 	suspend fun searchFourPdaTopics(query: String): List<FourPdaCrawlerTopic> =
 		fourPdaRepository.searchTopics(query)
+
+	suspend fun matchFourPdaTopic(packageName: String, appName: String): FourPdaMatchResultItem? =
+		fourPdaRepository.matchSinglePackage(packageName, appName)
+
+	fun bindAllFourPda() {
+		if (!prefs.use4pdaFlow.value) return
+		if (bindAllJob?.isActive == true) return
+		val targetApps = fullAppsList.filter { !it.ignored && it.packageName.isNotBlank() }
+		if (targetApps.isEmpty()) {
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_bind_all_empty)))
+			return
+		}
+		bindAllJob = viewModelScope.launch(Dispatchers.IO) {
+			runCatching {
+				fourPdaRepository.bindAllApps(
+					apps = targetApps,
+					existingBindings = prefs.fourPdaTopicBindings.get(),
+					onProgress = { progress -> _bindAllProgress.value = progress }
+				)
+			}.onFailure { err ->
+				if (err !is kotlinx.coroutines.CancellationException) {
+					Log.w("AppsViewModel", "Bind All 4PDA failed", err)
+					_bindAllProgress.value = null
+					snackBar.snackBar(
+						viewModelScope,
+						TextSnack(stringer.get(R.string.fourpda_server_failed, err.message ?: "error"))
+					)
+				}
+			}
+		}
+	}
+
+	fun cancelBindAllFourPda() {
+		bindAllJob?.cancel()
+		bindAllJob = null
+		_bindAllProgress.value = null
+	}
+
+	fun dismissBindAllFourPda() {
+		if (bindAllJob?.isActive == true) return
+		_bindAllProgress.value = null
+	}
 
 	fun saveFourPdaTopicBinding(binding: FourPdaTopicBinding) {
 		val clean = binding.normalized()

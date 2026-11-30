@@ -153,6 +153,9 @@ class Prefs(
 	private val _fourPdaTopicBindingsFlow = kotlinx.coroutines.flow.MutableStateFlow(fourPdaTopicBindings.get())
 	val fourPdaTopicBindingsFlow = _fourPdaTopicBindingsFlow.asStateFlow()
 
+	private val _use4pdaFlow = kotlinx.coroutines.flow.MutableStateFlow(use4pda.get())
+	val use4pdaFlow = _use4pdaFlow.asStateFlow()
+
 	private val historyLock = Any()
 
 	fun setUseCompactView(b: Boolean) {
@@ -233,6 +236,11 @@ class Prefs(
 	fun setFourPdaTopicBindings(bindings: Map<String, FourPdaTopicBinding>) {
 		fourPdaTopicBindings.put(bindings)
 		_fourPdaTopicBindingsFlow.value = bindings
+	}
+
+	fun setUse4pda(b: Boolean) {
+		use4pda.put(b)
+		_use4pdaFlow.value = b
 	}
 
 	private fun normalizeSourcePriorityOrder(order: List<String>): List<String> {

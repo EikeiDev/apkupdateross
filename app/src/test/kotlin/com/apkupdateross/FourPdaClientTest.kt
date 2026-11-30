@@ -2,8 +2,10 @@ package com.apkupdateross
 
 import com.apkupdateross.data.fourpda.FourPdaBuildPreference
 import com.apkupdateross.data.fourpda.FourPdaCrawlerAttachment
+import com.apkupdateross.data.fourpda.FourPdaMatchResponse
 import com.apkupdateross.data.ui.ReleaseType
 import com.apkupdateross.repository.FourPdaRepository
+import com.apkupdateross.repository.FourPdaTopicHtmlParser
 import com.apkupdateross.repository.buildFourPdaDownloadChoices
 import com.apkupdateross.repository.detectFourPdaReleaseType
 import com.apkupdateross.repository.evaluateFourPdaUpdateCandidate
@@ -14,8 +16,8 @@ import com.apkupdateross.repository.parseFourPdaAttachId
 import com.apkupdateross.repository.parseFourPdaAuthChallenge
 import com.apkupdateross.repository.parseFourPdaAuthErrors
 import com.apkupdateross.repository.parseFourPdaTopicId
-import com.apkupdateross.repository.parseFourPdaUploadedAtMillis
 import com.apkupdateross.repository.selectFourPdaCrawlerAttachment
+import com.google.gson.Gson
 import com.apkupdateross.util.extractFourPdaMemberId
 import com.apkupdateross.util.hasValidFourPdaSession
 import com.apkupdateross.util.isAllowedFourPdaLoginNavigation
@@ -329,10 +331,9 @@ class FourPdaClientTest {
     }
 
     @Test
-    fun evaluatesVersionCodeAndHeaderReuploadAndAttachIds() {
+    fun evaluatesVersionCodeWithoutHeaderReuploadAndParsesMatchJson() {
         assertEquals(36586314L, parseFourPdaAttachId("https://4pda.to/forum/dl/post/36586314/app.apk"))
         assertEquals(0L, parseFourPdaAttachId("https://example.com/app.apk"))
-        assertTrue(parseFourPdaUploadedAtMillis("29.11.2026 15:30") > 0L)
 
         // 1. Crowdsourced versionCode > installedVersionCode triggers update even when versionName is identical
         val byCode = evaluateFourPdaUpdateCandidate(
@@ -341,9 +342,7 @@ class FourPdaClientTest {
             remoteVersionCode = 196L,
             installedVersionCode = 187L
         )
-        assertNotNull(byCode)
-        assertFalse(byCode!!.isHeaderReupload)
-        assertEquals("5.3.0", byCode.displayVersion)
+        assertEquals("5.3.0", byCode)
 
         // 2. Crowdsourced versionCode < installedVersionCode suppresses downgrade
         val downgrade = evaluateFourPdaUpdateCandidate(
@@ -354,32 +353,108 @@ class FourPdaClientTest {
         )
         assertNull(downgrade)
 
-        // 3. Same versionName + newer headerEditedAt (post_upd) when versionCode is unknown flags silent reupload
-        val installedMs = 1_795_000_000_000L
-        val editedSec = 1_795_950_000L
-        val reupload = evaluateFourPdaUpdateCandidate(
+        // 3. Same versionName without higher versionCode is NOT an update (post_upd removed)
+        val sameVer = evaluateFourPdaUpdateCandidate(
             candidateVersion = "5.3.0",
             installedVersion = "5.3.0",
             remoteVersionCode = 0L,
-            installedVersionCode = 196L,
-            installedLastUpdateMs = installedMs,
-            headerEditedAtSec = editedSec,
-            isDirectHeaderAttachment = true
+            installedVersionCode = 196L
         )
-        assertNotNull(reupload)
-        assertTrue(reupload!!.isHeaderReupload)
-        assertTrue(reupload.displayVersion.startsWith("5.3.0 ("))
+        assertNull(sameVer)
 
-        // 4. Same versionName + identical known versionCode does NOT false-trigger reupload even if header edited
-        val sameCode = evaluateFourPdaUpdateCandidate(
-            candidateVersion = "5.3.0",
+        // 4. Higher semantic version updates when versionCode is unknown
+        val semverUpd = evaluateFourPdaUpdateCandidate(
+            candidateVersion = "5.4.0",
             installedVersion = "5.3.0",
-            remoteVersionCode = 196L,
-            installedVersionCode = 196L,
-            installedLastUpdateMs = installedMs,
-            headerEditedAtSec = editedSec,
-            isDirectHeaderAttachment = true
+            remoteVersionCode = 0L,
+            installedVersionCode = 196L
         )
-        assertNull(sameCode)
+        assertEquals("5.4.0", semverUpd)
+
+        // 5. Match endpoint JSON deserializes ranked topic candidates
+        val json = """
+            {
+              "matchedCount": 1,
+              "results": [
+                {
+                  "packageName": "org.telegram.messenger",
+                  "status": "matched",
+                  "alreadyIndexed": false,
+                  "confidence": "exact_package",
+                  "matchedTopic": {"topicId": 561742, "title": "Telegram"},
+                  "candidates": [{"topicId": 561742, "title": "Telegram"}]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = Gson().fromJson(json, FourPdaMatchResponse::class.java)
+        assertEquals(1, parsed.matchedCount)
+        assertEquals("exact_package", parsed.results.first().confidence)
+        assertEquals(561742L, parsed.results.first().matchedTopic?.topicId)
+    }
+
+    @Test
+    fun parsesTopicAndPostHtmlForClosedSectionCrowdsourceFallback() {
+        val topicHtml = """
+            <html>
+            <head><title>OsmAnd+ - 4PDA</title></head>
+            <body>
+            <div id="navstrip">
+              <a href="https://4pda.to/forum/index.php?showforum=237">Навигация</a>
+            </div>
+            <div class="post_body" id="post-main-70001">
+              <img src="//4pda.to/static/c/img/osmand_icon.png" />
+              <b>Версия: 5.1.2</b><br/>
+              <a href="https://4pda.to/stat/go?u=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dnet.osmand.plus">Google Play</a><br/>
+              Скачать: <a href="/forum/index.php?showtopic=184134&view=findpost&p=99001">OsmAnd 5.1.2 Mod</a><br/>
+              <a href="/forum/dl/post/555002/OsmAnd_5.1.2.apk">OsmAnd_5.1.2.apk</a> (42.5 МБ)<br/>
+              <div class="post-block spoil">
+                <div class="block-title">Прошлые версии</div>
+                <div class="block-body">
+                  <a href="/forum/dl/post/555001/OsmAnd_4.0.0.apk">OsmAnd_4.0.0.apk</a> (30 МБ)
+                </div>
+              </div>
+              <span class="edit">Сообщение отредактировал Author - 29.11.2026, 15:30</span>
+            </div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val parsed = FourPdaTopicHtmlParser.parseTopicPage(topicHtml, 184134L)
+        assertFalse(parsed.requiresAuth)
+        assertFalse(parsed.isMissing)
+        val topic = parsed.topic
+        assertNotNull(topic)
+        assertEquals("OsmAnd+", topic!!.title)
+        assertEquals(237L, topic.forumId)
+        assertEquals("5.1.2", topic.headerVersion)
+        assertEquals(listOf("net.osmand.plus"), topic.packageNames)
+        assertEquals("https://4pda.to/static/c/img/osmand_icon.png", topic.iconUrl)
+        assertEquals(listOf(555002L), topic.attachments.map { it.attachId })
+        assertEquals(listOf(99001L), topic.releaseLinks.map { it.postId })
+        assertTrue(topic.releaseLinks.first().isMod)
+
+        val postHtml = """
+            <html><body>
+            <div class="post_body" id="post-main-99001">
+              Тип: Оригинал<br/>
+              Версия: 5.1.2<br/>
+              Краткое описание: Исправлены карты<br/>
+              <a href="/forum/dl/post/555010/OsmAnd_5.1.2_arm64.apk">OsmAnd_5.1.2_arm64.apk</a> (40 МБ)
+            </div>
+            </body></html>
+        """.trimIndent()
+        val parsedPost = FourPdaTopicHtmlParser.parsePostPage(postHtml, 99001L)
+        assertNotNull(parsedPost)
+        assertEquals("5.1.2", parsedPost!!.version)
+        assertEquals(1, parsedPost.attachments.size)
+        assertEquals(555010L, parsedPost.attachments.first().attachId)
+        assertEquals("arm64-v8a", parsedPost.attachments.first().abi)
+        assertFalse(parsedPost.attachments.first().isMod)
+
+        val authGateHtml = "<html><head><title>4PDA</title></head><body>У вас нет прав просмотра</body></html>"
+        val gated = FourPdaTopicHtmlParser.parseTopicPage(authGateHtml, 184134L)
+        assertNull(gated.topic)
+        assertTrue(gated.requiresAuth)
     }
 }

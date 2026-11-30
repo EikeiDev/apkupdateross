@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import com.apkupdateross.ui.component.TvAwareIconButton as IconButton
+import com.apkupdateross.ui.component.TvAwareTextButton as TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -88,7 +92,8 @@ fun AppsScreen(
 	val swipeIgnoreDirection by viewModel.swipeIgnoreDirection.collectAsStateWithLifecycle()
 	val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
 	val fourPdaBindings by viewModel.fourPdaTopicBindings.collectAsStateWithLifecycle()
-	val fourPdaEnabled = viewModel.isFourPdaEnabled()
+	val fourPdaEnabled by viewModel.use4pda.collectAsStateWithLifecycle()
+	val bindAllProgress by viewModel.bindAllProgress.collectAsStateWithLifecycle()
 	val context = LocalContext.current
 	var pendingBackupApp by remember { mutableStateOf<AppInstalled?>(null) }
 	var bindingTargetApp by remember { mutableStateOf<AppInstalled?>(null) }
@@ -125,7 +130,11 @@ fun AppsScreen(
 			onSelectSortMode = viewModel::setSortMode,
 			onPickLocalPackage = if (onInstallLocalPackage != null) {
 				{ localPackageLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "application/zip", "*/*")) }
-			} else null
+			} else null,
+			onBindAllFourPda = if (fourPdaEnabled) {
+				{ viewModel.bindAllFourPda() }
+			} else null,
+			isBindAllRunning = bindAllProgress != null && bindAllProgress?.phase != "done"
 		)
 		PullToRefreshBox(
 			isRefreshing = state is AppsUiState.Loading,
@@ -168,7 +177,7 @@ fun AppsScreen(
 									}
 								)
 							} else {
-								val appBinding = fourPdaBindings[app.packageName]
+								val appBinding = if (fourPdaEnabled) fourPdaBindings[app.packageName] else null
 								InstalledItem(
 									app = app,
 									compactMode = compactMode,
@@ -176,7 +185,7 @@ fun AppsScreen(
 									onCheckUpdate = onCheckAppUpdates,
 									onBackupApk = backupAction,
 									fourPdaBinding = appBinding,
-									onBindFourPda = if (fourPdaEnabled || appBinding != null) {
+									onBindFourPda = if (fourPdaEnabled) {
 										{ bindingTargetApp = it }
 									} else null
 								)
@@ -188,27 +197,89 @@ fun AppsScreen(
 		}
 	}
 
-	bindingTargetApp?.let { targetApp ->
-		val existing = fourPdaBindings[targetApp.packageName]
-			?: FourPdaTopicBinding(packageName = targetApp.packageName)
-		FourPdaTopicBindingDialog(
-			initial = existing,
-			appNameHint = targetApp.name,
-			lockPackageName = true,
-			onDetectTopic = viewModel::detectFourPdaTopic,
-			onSearchTopics = viewModel::searchFourPdaTopics,
-			onDismiss = { bindingTargetApp = null },
-			onSave = { binding ->
-				viewModel.saveFourPdaTopicBinding(binding)
-				bindingTargetApp = null
-			},
-			onRemove = if (existing.topicId > 0L) {
-				{
-					viewModel.removeFourPdaTopicBinding(targetApp.packageName)
+	if (fourPdaEnabled) {
+		bindingTargetApp?.let { targetApp ->
+			val existing = fourPdaBindings[targetApp.packageName]
+				?: FourPdaTopicBinding(packageName = targetApp.packageName)
+			FourPdaTopicBindingDialog(
+				initial = existing,
+				appNameHint = targetApp.name,
+				lockPackageName = true,
+				onDetectTopic = viewModel::detectFourPdaTopic,
+				onSearchTopics = viewModel::searchFourPdaTopics,
+				onAutoMatch = viewModel::matchFourPdaTopic,
+				onDismiss = { bindingTargetApp = null },
+				onSave = { binding ->
+					viewModel.saveFourPdaTopicBinding(binding)
 					bindingTargetApp = null
+				},
+				onRemove = if (existing.topicId > 0L) {
+					{
+						viewModel.removeFourPdaTopicBinding(targetApp.packageName)
+						bindingTargetApp = null
+					}
+				} else null
+			)
+		}
+
+		bindAllProgress?.let { progress ->
+			val isDone = progress.phase == "done"
+			AlertDialog(
+				onDismissRequest = { if (isDone) viewModel.dismissBindAllFourPda() },
+				title = { Text(stringResource(R.string.fourpda_bind_all_title)) },
+				text = {
+					Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+						val statusText = when {
+							isDone -> stringResource(R.string.fourpda_bind_all_done, progress.totalApps)
+							progress.phase == "checking_db" -> stringResource(R.string.fourpda_bind_all_checking_db, progress.totalApps)
+							else -> stringResource(R.string.fourpda_bind_all_matching, progress.checkedApps, progress.totalApps)
+						}
+						Text(
+							text = statusText,
+							style = MaterialTheme.typography.bodyMedium,
+							color = ApkTheme.colors.textPrimary
+						)
+						if (!isDone) {
+							if (progress.phase == "checking_db" || progress.totalApps <= 0) {
+								LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+							} else {
+								LinearProgressIndicator(
+									progress = { (progress.checkedApps.toFloat() / progress.totalApps).coerceIn(0f, 1f) },
+									modifier = Modifier.fillMaxWidth()
+								)
+							}
+							if (progress.currentAppName.isNotBlank()) {
+								Text(
+									text = progress.currentAppName,
+									style = MaterialTheme.typography.bodySmall,
+									color = ApkTheme.colors.textSecondary,
+									maxLines = 1
+								)
+							}
+						}
+						Text(
+							text = stringResource(
+								R.string.fourpda_bind_all_stats,
+								progress.alreadyInDbCount,
+								progress.newlyMatchedCount,
+								progress.skippedCount
+							),
+							style = MaterialTheme.typography.bodySmall,
+							color = ApkTheme.colors.accent
+						)
+					}
+				},
+				confirmButton = {
+					TextButton(
+						onClick = {
+							if (isDone) viewModel.dismissBindAllFourPda() else viewModel.cancelBindAllFourPda()
+						}
+					) {
+						Text(stringResource(if (isDone) android.R.string.ok else R.string.fourpda_bind_all_stop))
+					}
 				}
-			} else null
-		)
+			)
+		}
 	}
 }
 
@@ -216,7 +287,9 @@ fun AppsScreen(
 private fun AppsQuickActionsRow(
 	sortMode: AppsSortMode,
 	onSelectSortMode: (AppsSortMode) -> Unit,
-	onPickLocalPackage: (() -> Unit)?
+	onPickLocalPackage: (() -> Unit)?,
+	onBindAllFourPda: (() -> Unit)? = null,
+	isBindAllRunning: Boolean = false
 ) {
 	var sortMenuExpanded by remember { mutableStateOf(false) }
 	val sortLabel = when (sortMode) {
@@ -286,6 +359,35 @@ private fun AppsQuickActionsRow(
 							contentDescription = null,
 							modifier = Modifier.size(15.dp)
 						)
+					},
+					colors = AssistChipDefaults.assistChipColors(
+						containerColor = ApkTheme.colors.surfaceHighlight,
+						labelColor = ApkTheme.colors.accent,
+						leadingIconContentColor = ApkTheme.colors.accent
+					),
+					border = AssistChipDefaults.assistChipBorder(
+						enabled = true,
+						borderColor = ApkTheme.colors.accent.copy(alpha = 0.35f)
+					)
+				)
+			}
+		}
+		if (onBindAllFourPda != null) {
+			item(key = "bind_all_4pda") {
+				AssistChip(
+					onClick = onBindAllFourPda,
+					enabled = !isBindAllRunning,
+					label = { Text(stringResource(R.string.apps_bind_all_4pda), style = MaterialTheme.typography.labelMedium) },
+					leadingIcon = {
+						if (isBindAllRunning) {
+							CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+						} else {
+							Icon(
+								imageVector = Icons.Default.Search,
+								contentDescription = null,
+								modifier = Modifier.size(15.dp)
+							)
+						}
 					},
 					colors = AssistChipDefaults.assistChipColors(
 						containerColor = ApkTheme.colors.surfaceHighlight,

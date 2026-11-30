@@ -63,10 +63,41 @@ data class FourPdaCrawlerTopic(
     val packageNames: List<String> = emptyList(),
     val releaseLinks: List<FourPdaCrawlerReleaseLink> = emptyList(),
     val attachments: List<FourPdaCrawlerAttachment> = emptyList(),
-    val headerEditedAt: Long = 0L,
+    val crawlSource: String = "",
     val status: String = "",
     val lastCheckedAt: Long = 0L,
     val updatedAt: Long = 0L
+)
+
+data class FourPdaCrowdsourceReleaseLinkItem(
+    val postId: Long,
+    val version: String = "",
+    val label: String = "",
+    val isMod: Boolean = false
+)
+
+data class FourPdaCrowdsourceAttachmentItem(
+    val attachId: Long,
+    val fileName: String,
+    val sizeBytes: Long = 0L,
+    val uploadedAt: String = "",
+    val postId: Long = 0L,
+    val version: String = "",
+    val isMod: Boolean = false,
+    val abi: String = "",
+    val partUrls: List<String> = emptyList()
+)
+
+data class FourPdaCrowdsourceTopicRequest(
+    val topicId: Long,
+    val forumId: Long = 0L,
+    val title: String,
+    val headerVersion: String = "",
+    val latestVersion: String = "",
+    val iconUrl: String = "",
+    val packageNames: List<String> = emptyList(),
+    val releaseLinks: List<FourPdaCrowdsourceReleaseLinkItem> = emptyList(),
+    val attachments: List<FourPdaCrowdsourceAttachmentItem> = emptyList()
 )
 
 data class FourPdaCrowdsourceFileRequest(
@@ -100,6 +131,40 @@ data class FourPdaSearchResponse(
     val query: String = "",
     val items: List<FourPdaCrawlerTopic> = emptyList(),
     val total: Int = 0
+)
+
+data class FourPdaMatchQueryItem(
+    val packageName: String,
+    val appName: String = ""
+)
+
+data class FourPdaMatchRequest(
+    val items: List<FourPdaMatchQueryItem>,
+    val autoBind: Boolean = true
+)
+
+data class FourPdaMatchResultItem(
+    val packageName: String = "",
+    val status: String = "",
+    val alreadyIndexed: Boolean = false,
+    val confidence: String = "",
+    val matchedTopic: FourPdaCrawlerTopic? = null,
+    val candidates: List<FourPdaCrawlerTopic> = emptyList()
+)
+
+data class FourPdaMatchResponse(
+    val results: List<FourPdaMatchResultItem> = emptyList(),
+    val matchedCount: Int = 0
+)
+
+data class FourPdaBindAllProgress(
+    val phase: String = "checking_db", // checking_db | matching_4pda | done
+    val totalApps: Int = 0,
+    val checkedApps: Int = 0,
+    val alreadyInDbCount: Int = 0,
+    val newlyMatchedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val currentAppName: String = ""
 )
 
 data class FourPdaPostResponse(

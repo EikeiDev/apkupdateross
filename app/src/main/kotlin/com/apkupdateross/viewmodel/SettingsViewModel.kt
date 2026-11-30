@@ -336,7 +336,7 @@ class SettingsViewModel(
 	fun getUseSamsungGalaxyStore() = prefs.useSamsungGalaxyStore.get()
 	fun setUseSamsungGalaxyStore(b: Boolean) = prefs.useSamsungGalaxyStore.put(b)
 	fun getUse4pda() = prefs.use4pda.get()
-	fun setUse4pda(b: Boolean) = prefs.use4pda.put(b)
+	fun setUse4pda(b: Boolean) = prefs.setUse4pda(b)
 	fun getFourPdaShareMetadata() = prefs.fourPdaShareMetadata.get()
 	fun setFourPdaShareMetadata(b: Boolean) = prefs.fourPdaShareMetadata.put(b)
 	fun getFourPdaBuildPreference() = prefs.fourPdaBuildPreference.get().coerceIn(0, 2)

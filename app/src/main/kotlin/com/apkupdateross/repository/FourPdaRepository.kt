@@ -9,6 +9,7 @@ import com.apkupdateross.data.fourpda.FourPdaCrawlerAttachment
 import com.apkupdateross.data.fourpda.FourPdaCrawlerReleaseLink
 import com.apkupdateross.data.fourpda.FourPdaCrawlerTopic
 import com.apkupdateross.data.fourpda.FourPdaCrowdsourceAttachmentItem
+import com.apkupdateross.data.fourpda.FourPdaCrowdsourceExcludeRequest
 import com.apkupdateross.data.fourpda.FourPdaCrowdsourceFileRequest
 import com.apkupdateross.data.fourpda.FourPdaCrowdsourceLinkRequest
 import com.apkupdateross.data.fourpda.FourPdaCrowdsourceReleaseLinkItem
@@ -100,18 +101,23 @@ class FourPdaRepository(
         }
 
         val manualBindings = prefs.fourPdaTopicBindings.get()
+        val eligibleApps = apps.filter { manualBindings[it.packageName]?.excluded != true }
+        if (eligibleApps.isEmpty()) {
+            emit(emptyList())
+            return@flow
+        }
         val preference = FourPdaBuildPreference.fromIndex(prefs.fourPdaBuildPreference.get())
         val loggedIn = session.isLoggedIn()
 
         val bulkMatches: Map<String, List<FourPdaCrawlerTopic>> = withContext(Dispatchers.IO) {
-            fetchBulkUpdates(baseUrl, apps.map { it.packageName })
+            fetchBulkUpdates(baseUrl, eligibleApps.map { it.packageName })
         }
 
         // Fetch any manually bound topics that weren't already present in bulkMatches
         val manualTopicsByPkg = mutableMapOf<String, FourPdaCrawlerTopic>()
-        val manualEntries = apps.mapNotNull { app ->
+        val manualEntries = eligibleApps.mapNotNull { app ->
             val binding = manualBindings[app.packageName]
-            if (binding != null && binding.topicId > 0L) app to binding else null
+            if (binding != null && !binding.excluded && binding.topicId > 0L) app to binding else null
         }
         if (manualEntries.isNotEmpty()) {
             val limiter = Semaphore(4)
@@ -151,10 +157,10 @@ class FourPdaRepository(
         }
 
         val abis = Build.SUPPORTED_ABIS.toList()
-        val appNamesByPackage = apps.associate { it.packageName.lowercase(Locale.ROOT) to it.name }
-        val candidates = mutableListOf<Triple<AppUpdate, Long, FourPdaCrawlerReleaseLink?>>()
+        val appNamesByPackage = eligibleApps.associate { it.packageName.lowercase(Locale.ROOT) to it.name }
+        val updates = mutableListOf<AppUpdate>()
 
-        for (app in apps) {
+        for (app in eligibleApps) {
             val binding = manualBindings[app.packageName]
             val topic = manualTopicsByPkg[app.packageName]
                 ?: bulkMatches[app.packageName.lowercase(Locale.ROOT)]?.firstOrNull()
@@ -214,13 +220,14 @@ class FourPdaRepository(
                 topic.releaseLinks.firstOrNull { it.postId == attachment.postId }
             } else null
 
-            val initialReleaseType = detectFourPdaReleaseType(
+            val releaseType = detectFourPdaReleaseType(
                 version = candidateVersion,
                 fileName = attachment.fileName,
                 releaseLabel = matchingLink?.label.orEmpty(),
-                releaseVersion = matchingLink?.version.orEmpty()
+                releaseVersion = matchingLink?.version.orEmpty(),
+                serverReleaseType = attachment.releaseType
             )
-            if (!shouldInclude(initialReleaseType)) continue
+            if (!shouldInclude(releaseType)) continue
 
             val link: Link = if (loggedIn && attachment.downloadUrl.startsWith("https://", ignoreCase = true)) {
                 Link.Url(
@@ -269,40 +276,13 @@ class FourPdaRepository(
                 releaseUrl = releaseUrl,
                 whatsNew = "",
                 total = attachment.sizeBytes,
-                releaseType = initialReleaseType,
+                releaseType = releaseType,
                 downloadChoices = choices
             )
-            candidates.add(Triple(update, attachment.postId, matchingLink))
+            updates.add(update)
         }
 
-        // Check cached post 'Тип:' for matched updates so Beta/Alpha posts show the right badge
-        val postLimiter = Semaphore(4)
-        val refinedUpdates = coroutineScope {
-            candidates.map { (update, postId, matchingLink) ->
-                async(Dispatchers.IO) {
-                    if (postId <= 0L) return@async update
-                    postLimiter.withPermit {
-                        val notes = loadPostNotes(postId).orEmpty()
-                        val refinedType = detectFourPdaReleaseType(
-                            version = update.version,
-                            fileName = update.downloadChoices.firstOrNull { it.postId == postId }?.label.orEmpty(),
-                            releaseLabel = matchingLink?.label.orEmpty(),
-                            releaseVersion = matchingLink?.version.orEmpty(),
-                            postNotes = notes
-                        )
-                        if (!shouldInclude(refinedType)) {
-                            null
-                        } else if (refinedType != update.releaseType) {
-                            update.copy(releaseType = refinedType)
-                        } else {
-                            update
-                        }
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
-
-        emit(refinedUpdates)
+        emit(updates)
     }.catch { error ->
         if (error is CancellationException) throw error
         Log.e(TAG, "Error checking 4PDA updates", error)
@@ -351,7 +331,8 @@ class FourPdaRepository(
                 version = version,
                 fileName = attachment?.fileName.orEmpty(),
                 releaseLabel = matchingLink?.label.orEmpty(),
-                releaseVersion = matchingLink?.version.orEmpty()
+                releaseVersion = matchingLink?.version.orEmpty(),
+                serverReleaseType = attachment?.releaseType.orEmpty()
             )
             if (!shouldInclude(releaseType)) return@mapNotNull null
 
@@ -486,15 +467,22 @@ class FourPdaRepository(
 
         onProgress(FourPdaBindAllProgress(phase = "checking_db", totalApps = total))
 
-        // Phase 1: check all package names against crawler DB in bulk (0 4PDA requests)
-        val dbMatches = fetchBulkUpdates(DEFAULT_SERVER_URL, uniqueApps.map { it.packageName })
+        val excludedCount = uniqueApps.count { existingBindings[it.packageName]?.excluded == true }
+        val nonExcludedApps = uniqueApps.filter { existingBindings[it.packageName]?.excluded != true }
+
+        // Phase 1: check all non-excluded package names against crawler DB in bulk (0 4PDA requests)
+        val dbMatches = if (nonExcludedApps.isNotEmpty()) {
+            fetchBulkUpdates(DEFAULT_SERVER_URL, nonExcludedApps.map { it.packageName })
+        } else {
+            emptyMap()
+        }
 
         var alreadyInDb = 0
         var newlyMatched = 0
-        var skipped = 0
+        var skipped = excludedCount
         val missingForSearch = mutableListOf<AppInstalled>()
 
-        for (app in uniqueApps) {
+        for (app in nonExcludedApps) {
             currentCoroutineContext().ensureActive()
             val pkgLow = app.packageName.lowercase(Locale.ROOT)
             if (!dbMatches[pkgLow].isNullOrEmpty()) {
@@ -502,7 +490,7 @@ class FourPdaRepository(
                 continue
             }
             val localBinding = existingBindings[app.packageName]
-            if (localBinding != null && localBinding.topicId > 0L) {
+            if (localBinding != null && !localBinding.excluded && localBinding.topicId > 0L) {
                 val linkedOk = submitManualLinkSync(app.packageName, localBinding.topicId)
                 if (linkedOk) {
                     newlyMatched++
@@ -668,6 +656,29 @@ class FourPdaRepository(
                 }
             }.onFailure { err ->
                 Log.d(TAG, "Crowdsource link report skipped: ${err.message}")
+            }
+        }
+    }
+
+    fun submitExcludedPackageAsync(packageName: String) {
+        if (!prefs.fourPdaShareMetadata.get()) return
+        val pkg = packageName.trim()
+        if (pkg.isBlank()) return
+        backgroundScope.launch {
+            runCatching {
+                val payload = gson.toJson(FourPdaCrowdsourceExcludeRequest(packageName = pkg))
+                val httpRequest = Request.Builder()
+                    .url("$DEFAULT_SERVER_URL/api/v1/crowdsource/exclude")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Accept", "application/json")
+                    .build()
+                apiClient.newCall(httpRequest).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.d(TAG, "Crowdsource exclude report returned HTTP ${resp.code}")
+                    }
+                }
+            }.onFailure { err ->
+                Log.d(TAG, "Crowdsource exclude report skipped: ${err.message}")
             }
         }
     }
@@ -1026,8 +1037,14 @@ internal fun detectFourPdaReleaseType(
     fileName: String = "",
     releaseLabel: String = "",
     releaseVersion: String = "",
-    postNotes: String = ""
+    postNotes: String = "",
+    serverReleaseType: String = ""
 ): ReleaseType {
+    when (serverReleaseType.trim().lowercase(Locale.ROOT)) {
+        "alpha" -> return ReleaseType.Alpha
+        "beta" -> return ReleaseType.Beta
+        "prerelease" -> return ReleaseType.PreRelease
+    }
     val typeLine = FOURPDA_POST_TYPE_LINE_REGEX.find(postNotes)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     if (typeLine.isNotEmpty()) {
         when {

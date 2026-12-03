@@ -86,6 +86,7 @@ fun AppsScreen(
 ) {
 	val state = viewModel.state.collectAsStateWithLifecycle().value
 	val compactMode by viewModel.useCompactView.collectAsStateWithLifecycle()
+	val expandCardsByDefault by viewModel.expandCardsByDefault.collectAsStateWithLifecycle()
 	val portraitColumns by viewModel.portraitColumns.collectAsStateWithLifecycle()
 	val landscapeColumns by viewModel.landscapeColumns.collectAsStateWithLifecycle()
 	val swipeIgnoreEnabled by viewModel.swipeIgnoreEnabled.collectAsStateWithLifecycle()
@@ -181,6 +182,7 @@ fun AppsScreen(
 								InstalledItem(
 									app = app,
 									compactMode = compactMode,
+									defaultExpanded = expandCardsByDefault,
 									onIgnore = { viewModel.ignore(app.packageName) },
 									onCheckUpdate = onCheckAppUpdates,
 									onBackupApk = backupAction,
@@ -213,7 +215,7 @@ fun AppsScreen(
 					viewModel.saveFourPdaTopicBinding(binding)
 					bindingTargetApp = null
 				},
-				onRemove = if (existing.topicId > 0L) {
+				onRemove = if (existing.topicId > 0L || existing.excluded) {
 					{
 						viewModel.removeFourPdaTopicBinding(targetApp.packageName)
 						bindingTargetApp = null

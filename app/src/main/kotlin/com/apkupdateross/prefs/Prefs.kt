@@ -105,6 +105,10 @@ class Prefs(
 	val sourcePriorityOrder = json("sourcePriorityOrder", defaultSourcePriorityOrder, true)
 	val pinnedAppSources = json("pinnedAppSources", emptyMap<String, String>(), true)
 	val useCompactView = boolean("useCompactView", defValue = false, backed = true)
+	val expandCardsByDefault = boolean("expandCardsByDefault", defValue = false, backed = true)
+	val showWhatsNewOnCards = boolean("showWhatsNewOnCards", defValue = false, backed = true)
+	val updatesSortMode = int("updatesSortMode", defValue = 0, backed = true)
+	val appsSortMode = int("appsSortMode", defValue = 0, backed = true)
 	val globalTimeoutSec = int("globalTimeoutSec", defValue = 30, backed = true)
 	val playTimeoutSec = int("playTimeoutSec", defValue = 20, backed = true)
 	val backgroundCheckWifiOnly = boolean("backgroundCheckWifiOnly", defValue = false, backed = true)
@@ -115,6 +119,9 @@ class Prefs(
 	val proxyUsername = string("proxyUsername", defValue = "", backed = true)
 	val proxyPassword = string("proxyPassword", defValue = "", backed = true)
 
+	private val _ignoredAppsFlow = kotlinx.coroutines.flow.MutableStateFlow(ignoredApps.get())
+	val ignoredAppsFlow = _ignoredAppsFlow.asStateFlow()
+
 	private val _ignoredVersionsFlow = kotlinx.coroutines.flow.MutableStateFlow(ignoredVersions.get())
 	val ignoredVersionsFlow = _ignoredVersionsFlow.asStateFlow()
 
@@ -123,6 +130,12 @@ class Prefs(
 
 	private val _useCompactViewFlow = kotlinx.coroutines.flow.MutableStateFlow(useCompactView.get())
 	val useCompactViewFlow = _useCompactViewFlow.asStateFlow()
+
+	private val _expandCardsByDefaultFlow = kotlinx.coroutines.flow.MutableStateFlow(expandCardsByDefault.get())
+	val expandCardsByDefaultFlow = _expandCardsByDefaultFlow.asStateFlow()
+
+	private val _showWhatsNewOnCardsFlow = kotlinx.coroutines.flow.MutableStateFlow(showWhatsNewOnCards.get())
+	val showWhatsNewOnCardsFlow = _showWhatsNewOnCardsFlow.asStateFlow()
 
 	private val _portraitColumnsFlow = kotlinx.coroutines.flow.MutableStateFlow(portraitColumns.get().coerceIn(1, 6))
 	val portraitColumnsFlow = _portraitColumnsFlow.asStateFlow()
@@ -161,6 +174,21 @@ class Prefs(
 	fun setUseCompactView(b: Boolean) {
 		useCompactView.put(b)
 		_useCompactViewFlow.value = b
+	}
+
+	fun setExpandCardsByDefault(b: Boolean) {
+		expandCardsByDefault.put(b)
+		_expandCardsByDefaultFlow.value = b
+	}
+
+	fun setShowWhatsNewOnCards(b: Boolean) {
+		showWhatsNewOnCards.put(b)
+		_showWhatsNewOnCardsFlow.value = b
+	}
+
+	fun setIgnoredApps(list: List<String>) {
+		ignoredApps.put(list)
+		_ignoredAppsFlow.value = list
 	}
 
 	fun setPortraitColumns(i: Int) {

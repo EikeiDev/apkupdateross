@@ -159,13 +159,14 @@ fun InstallButton(
 fun InstalledItem(
     app: AppInstalled,
     compactMode: Boolean = false,
+    defaultExpanded: Boolean = false,
     onIgnore: (String) -> Unit = {},
     onCheckUpdate: ((String) -> Unit)? = null,
     onBackupApk: ((AppInstalled) -> Unit)? = null,
     fourPdaBinding: FourPdaTopicBinding? = null,
     onBindFourPda: ((AppInstalled) -> Unit)? = null
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable(app.packageName, defaultExpanded) { mutableStateOf(defaultExpanded) }
     val context = LocalContext.current
     val isLargeText = ApkTheme.accessibility.isLargeText
 
@@ -299,10 +300,11 @@ fun InstalledItem(
 
                             if (onBindFourPda != null) {
                                 ActionPillButton(
-                                    label = if (fourPdaBinding != null && fourPdaBinding.topicId > 0L) {
-                                        stringResource(R.string.card_action_edit_4pda, fourPdaBinding.topicId)
-                                    } else {
-                                        stringResource(R.string.card_action_bind_4pda)
+                                    label = when {
+                                        fourPdaBinding?.excluded == true -> stringResource(R.string.card_action_4pda_excluded)
+                                        fourPdaBinding != null && fourPdaBinding.topicId > 0L ->
+                                            stringResource(R.string.card_action_edit_4pda, fourPdaBinding.topicId)
+                                        else -> stringResource(R.string.card_action_bind_4pda)
                                     },
                                     iconRes = R.drawable.ic_4pda,
                                     onClick = { onBindFourPda(app) }
@@ -355,7 +357,10 @@ fun UpdateItem(
     onDownload: (AppUpdate) -> Unit = {},
     onOpenPage: (AppUpdate) -> Unit = {},
     pinnedSourceName: String? = null,
-    onTogglePinSource: ((AppUpdate) -> Unit)? = null
+    onTogglePinSource: ((AppUpdate) -> Unit)? = null,
+    onIgnoreApp: ((AppUpdate) -> Unit)? = null,
+    defaultExpanded: Boolean = false,
+    showWhatsNewCollapsed: Boolean = false
 ) = AppUpdateCard(
     grouped = grouped,
     compactMode = compactMode,
@@ -366,7 +371,10 @@ fun UpdateItem(
     onDownload = onDownload,
     onOpenPage = onOpenPage,
     pinnedSourceName = pinnedSourceName,
-    onTogglePinSource = onTogglePinSource
+    onTogglePinSource = onTogglePinSource,
+    onIgnoreApp = onIgnoreApp,
+    defaultExpanded = defaultExpanded,
+    showWhatsNewCollapsed = showWhatsNewCollapsed
 )
 
 @Composable
@@ -376,7 +384,9 @@ fun SearchItem(
     onInstall: (AppUpdate) -> Unit = {},
     onCancel: (AppUpdate) -> Unit = {},
     onDownload: (AppUpdate) -> Unit = {},
-    onOpenPage: (AppUpdate) -> Unit = {}
+    onOpenPage: (AppUpdate) -> Unit = {},
+    defaultExpanded: Boolean = false,
+    showWhatsNewCollapsed: Boolean = false
 ) = AppUpdateCard(
     grouped = grouped,
     compactMode = compactMode,
@@ -385,7 +395,9 @@ fun SearchItem(
     onIgnoreVersion = null,
     onCancel = onCancel,
     onDownload = onDownload,
-    onOpenPage = onOpenPage
+    onOpenPage = onOpenPage,
+    defaultExpanded = defaultExpanded,
+    showWhatsNewCollapsed = showWhatsNewCollapsed
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -400,9 +412,12 @@ private fun AppUpdateCard(
     onDownload: (AppUpdate) -> Unit,
     onOpenPage: (AppUpdate) -> Unit,
     pinnedSourceName: String? = null,
-    onTogglePinSource: ((AppUpdate) -> Unit)? = null
+    onTogglePinSource: ((AppUpdate) -> Unit)? = null,
+    onIgnoreApp: ((AppUpdate) -> Unit)? = null,
+    defaultExpanded: Boolean = false,
+    showWhatsNewCollapsed: Boolean = false
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable(grouped.packageName, defaultExpanded) { mutableStateOf(defaultExpanded) }
     val updateIdsKey = remember(grouped.updates) { grouped.updates.map { it.id } }
     var selectedUpdateId by remember(grouped.packageName, updateIdsKey) { mutableStateOf(grouped.primary.id) }
     val app = grouped.updates.find { it.isInstalling || it.isDownloading }
@@ -530,6 +545,18 @@ private fun AppUpdateCard(
                     )
                 }
 
+                // Release notes visible on collapsed cards when enabled in settings
+                if (showWhatsNewCollapsed && app.whatsNew.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = ApkTheme.shapes.sm,
+                        color = ApkTheme.colors.surfaceSecondary,
+                        border = BorderStroke(1.dp, ApkTheme.colors.divider.copy(alpha = 0.7f))
+                    ) {
+                        WhatsNew(app.whatsNew, app.source)
+                    }
+                }
+
                 // Expanded details: full packageName, versionCode, source switcher, release notes, actions
                 AnimatedVisibility(visible = expanded) {
                     Column(
@@ -573,7 +600,7 @@ private fun AppUpdateCard(
                         }
 
                         // Release notes in a recessed container
-                        if (app.whatsNew.isNotBlank()) {
+                        if (app.whatsNew.isNotBlank() && !showWhatsNewCollapsed) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = ApkTheme.shapes.sm,
@@ -620,12 +647,43 @@ private fun AppUpdateCard(
                             )
 
                             if (onIgnoreVersion != null) {
-                                ActionPillButton(
-                                    label = stringResource(R.string.card_action_hide),
-                                    iconRes = R.drawable.ic_visible_off,
-                                    enabled = !app.isInstalling,
-                                    onClick = { onIgnoreVersion(app.id) }
-                                )
+                                if (onIgnoreApp != null) {
+                                    var showHideMenu by remember { mutableStateOf(false) }
+                                    Box {
+                                        ActionPillButton(
+                                            label = stringResource(R.string.card_action_hide),
+                                            iconRes = R.drawable.ic_visible_off,
+                                            enabled = !app.isInstalling,
+                                            onClick = { showHideMenu = true }
+                                        )
+                                        DropdownMenu(
+                                            expanded = showHideMenu,
+                                            onDismissRequest = { showHideMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.hide_this_update)) },
+                                                onClick = {
+                                                    showHideMenu = false
+                                                    onIgnoreVersion(app.id)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.hide_all_app_updates)) },
+                                                onClick = {
+                                                    showHideMenu = false
+                                                    onIgnoreApp(app)
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    ActionPillButton(
+                                        label = stringResource(R.string.card_action_hide),
+                                        iconRes = R.drawable.ic_visible_off,
+                                        enabled = !app.isInstalling,
+                                        onClick = { onIgnoreVersion(app.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1117,7 +1175,8 @@ fun GridItem(
     updates: List<AppUpdate> = emptyList(),
     onUpdateIgnore: ((Int) -> Unit)? = null,
     onUpdateOpenPage: ((AppUpdate) -> Unit)? = null,
-    onUpdateClick: ((AppUpdate) -> Unit)? = null
+    onUpdateClick: ((AppUpdate) -> Unit)? = null,
+    onIgnoreApp: (() -> Unit)? = null
 ) {
     val updateIdsKey = remember(updates) { updates.map { it.id } }
     var selectedUpdateId by remember(packageName, updateIdsKey) { mutableStateOf(updates.firstOrNull()?.id) }
@@ -1256,18 +1315,56 @@ fun GridItem(
             }
 
             if (currentOnIgnore != null) {
-                IconButton(
-                    onClick = currentOnIgnore,
-                    modifier = Modifier.size(30.dp).align(Alignment.TopEnd).padding(2.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (isIgnored) R.drawable.ic_visible else R.drawable.ic_visible_off
-                        ),
-                        contentDescription = stringResource(if (isIgnored) R.string.unignore_cd else R.string.ignore_cd),
-                        modifier = Modifier.size(17.dp),
-                        tint = ApkTheme.colors.textSecondary
-                    )
+                if (onIgnoreApp != null) {
+                    var showHideMenu by remember { mutableStateOf(false) }
+                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(
+                            onClick = { showHideMenu = true },
+                            modifier = Modifier.size(30.dp).padding(2.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isIgnored) R.drawable.ic_visible else R.drawable.ic_visible_off
+                                ),
+                                contentDescription = stringResource(if (isIgnored) R.string.unignore_cd else R.string.ignore_cd),
+                                modifier = Modifier.size(17.dp),
+                                tint = ApkTheme.colors.textSecondary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showHideMenu,
+                            onDismissRequest = { showHideMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.hide_this_update)) },
+                                onClick = {
+                                    showHideMenu = false
+                                    currentOnIgnore()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.hide_all_app_updates)) },
+                                onClick = {
+                                    showHideMenu = false
+                                    onIgnoreApp()
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(
+                        onClick = currentOnIgnore,
+                        modifier = Modifier.size(30.dp).align(Alignment.TopEnd).padding(2.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isIgnored) R.drawable.ic_visible else R.drawable.ic_visible_off
+                            ),
+                            contentDescription = stringResource(if (isIgnored) R.string.unignore_cd else R.string.ignore_cd),
+                            modifier = Modifier.size(17.dp),
+                            tint = ApkTheme.colors.textSecondary
+                        )
+                    }
                 }
             }
         }

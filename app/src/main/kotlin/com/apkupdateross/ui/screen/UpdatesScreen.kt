@@ -53,6 +53,7 @@ import com.apkupdateross.data.ui.AppUpdate
 import com.apkupdateross.data.ui.GroupedAppUpdate
 import com.apkupdateross.data.ui.Link
 import com.apkupdateross.data.ui.Source
+import com.apkupdateross.data.ui.SwipeIgnoreDirection
 import com.apkupdateross.data.ui.UpdatesUiState
 import com.apkupdateross.ui.activity.UptodownDownloadActivity
 import androidx.compose.ui.Alignment
@@ -70,6 +71,7 @@ import com.apkupdateross.ui.component.InstalledGrid
 import com.apkupdateross.ui.component.LoadingGrid
 import com.apkupdateross.ui.component.RefreshIcon
 import com.apkupdateross.ui.component.ReleaseNotesContent
+import com.apkupdateross.ui.component.SourceIcon
 import com.apkupdateross.ui.component.SourceStatusChipsRow
 import com.apkupdateross.ui.component.SwipeToIgnoreBox
 import com.apkupdateross.ui.component.tvFocusOutline
@@ -91,6 +93,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
@@ -335,6 +338,9 @@ fun Grid(
 	onCancelInstallAll: () -> Unit
 ) {
 	val compactMode by viewModel.useCompactView.collectAsStateWithLifecycle()
+	val expandCardsByDefault by viewModel.expandCardsByDefault.collectAsStateWithLifecycle()
+	val showWhatsNewOnCards by viewModel.showWhatsNewOnCards.collectAsStateWithLifecycle()
+	val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
 	val portraitColumns by viewModel.portraitColumns.collectAsStateWithLifecycle()
 	val landscapeColumns by viewModel.landscapeColumns.collectAsStateWithLifecycle()
 	val swipeIgnoreEnabled by viewModel.swipeIgnoreEnabled.collectAsStateWithLifecycle()
@@ -378,6 +384,14 @@ fun Grid(
 		)
 	}
 
+	val groupedBySource = remember(updates, sortMode) {
+		if (sortMode == UpdatesSortMode.SOURCE) {
+			updates.groupBy { it.primary.source.name }
+		} else {
+			emptyMap()
+		}
+	}
+
 	InstalledGrid(
 		compactMode = compactMode,
 		portraitColumns = portraitColumns,
@@ -392,47 +406,145 @@ fun Grid(
 				)
 			}
 		}
-		items(updates, key = { it.packageName }) { grouped ->
-			val update = grouped.primary
-			SwipeToIgnoreBox(
-				confirmLabel = stringResource(R.string.hide_update),
-				onIgnore = { viewModel.ignoreVersion(update.id) },
-				modifier = Modifier.animateItem(),
-				enabled = swipeIgnoreEnabled,
-				swipeDirection = swipeIgnoreDirection,
-				dismissOnIgnore = true,
-				shape = ApkTheme.shapes.md
-			) {
-				if (compactMode) {
-					GridItem(
-						packageName = update.packageName,
-						name = update.name,
-						version = update.version,
-						uri = null,
-						source = update.source,
-						onIgnore = { viewModel.ignoreVersion(update.id) },
-						onOpenPage = { viewModel.openSourcePage(update, handler) },
-						onClick = { installAction(update) },
-						updates = grouped.updates,
-						onUpdateIgnore = { viewModel.ignoreVersion(it) },
-						onUpdateOpenPage = { viewModel.openSourcePage(it, handler) },
-						onUpdateClick = { installAction(it) }
-					)
-				} else {
-					UpdateItem(
-						grouped,
-						compactMode,
-						installAction,
-						{ viewModel.ignoreVersion(it)},
-						{ viewModel.cancel(it) },
-						onDownload = downloadAction,
-						onOpenPage = { viewModel.openSourcePage(it, handler) },
+		if (sortMode == UpdatesSortMode.SOURCE) {
+			groupedBySource.forEach { (sourceName, groupItems) ->
+				val source = groupItems.first().primary.source
+				item(key = "source_header_$sourceName", span = { GridItemSpan(maxLineSpan) }) {
+					SourceGroupHeader(source = source, count = groupItems.size)
+				}
+				items(groupItems, key = { it.packageName }) { grouped ->
+					UpdateGridEntry(
+						grouped = grouped,
+						compactMode = compactMode,
+						expandCardsByDefault = expandCardsByDefault,
+						showWhatsNewOnCards = showWhatsNewOnCards,
+						swipeIgnoreEnabled = swipeIgnoreEnabled,
+						swipeIgnoreDirection = swipeIgnoreDirection,
 						pinnedSourceName = pinnedAppSources[grouped.packageName],
-						onTogglePinSource = { viewModel.togglePinSource(it) }
+						viewModel = viewModel,
+						handler = handler,
+						installAction = installAction,
+						downloadAction = downloadAction,
+						modifier = Modifier.animateItem()
 					)
 				}
 			}
+		} else {
+			items(updates, key = { it.packageName }) { grouped ->
+				UpdateGridEntry(
+					grouped = grouped,
+					compactMode = compactMode,
+					expandCardsByDefault = expandCardsByDefault,
+					showWhatsNewOnCards = showWhatsNewOnCards,
+					swipeIgnoreEnabled = swipeIgnoreEnabled,
+					swipeIgnoreDirection = swipeIgnoreDirection,
+					pinnedSourceName = pinnedAppSources[grouped.packageName],
+					viewModel = viewModel,
+					handler = handler,
+					installAction = installAction,
+					downloadAction = downloadAction,
+					modifier = Modifier.animateItem()
+				)
+			}
 		}
+	}
+}
+
+@Composable
+private fun UpdateGridEntry(
+	grouped: GroupedAppUpdate,
+	compactMode: Boolean,
+	expandCardsByDefault: Boolean,
+	showWhatsNewOnCards: Boolean,
+	swipeIgnoreEnabled: Boolean,
+	swipeIgnoreDirection: SwipeIgnoreDirection,
+	pinnedSourceName: String?,
+	viewModel: UpdatesViewModel,
+	handler: UriHandler,
+	installAction: (AppUpdate) -> Unit,
+	downloadAction: (AppUpdate) -> Unit,
+	modifier: Modifier = Modifier
+) {
+	val update = grouped.primary
+	SwipeToIgnoreBox(
+		confirmLabel = stringResource(R.string.hide_update),
+		onIgnore = { viewModel.ignoreVersion(update.id) },
+		modifier = modifier,
+		enabled = swipeIgnoreEnabled,
+		swipeDirection = swipeIgnoreDirection,
+		dismissOnIgnore = true,
+		shape = ApkTheme.shapes.md
+	) {
+		if (compactMode) {
+			GridItem(
+				packageName = update.packageName,
+				name = update.name,
+				version = update.version,
+				uri = null,
+				source = update.source,
+				onIgnore = { viewModel.ignoreVersion(update.id) },
+				onOpenPage = { viewModel.openSourcePage(update, handler) },
+				onClick = { installAction(update) },
+				updates = grouped.updates,
+				onUpdateIgnore = { viewModel.ignoreVersion(it) },
+				onUpdateOpenPage = { viewModel.openSourcePage(it, handler) },
+				onUpdateClick = { installAction(it) },
+				onIgnoreApp = { viewModel.ignoreApp(update.packageName, update.name) }
+			)
+		} else {
+			UpdateItem(
+				grouped = grouped,
+				compactMode = compactMode,
+				onInstall = installAction,
+				onIgnoreVersion = { viewModel.ignoreVersion(it) },
+				onCancel = { viewModel.cancel(it) },
+				onDownload = downloadAction,
+				onOpenPage = { viewModel.openSourcePage(it, handler) },
+				pinnedSourceName = pinnedSourceName,
+				onTogglePinSource = { viewModel.togglePinSource(it) },
+				onIgnoreApp = { viewModel.ignoreApp(it.packageName, it.name) },
+				defaultExpanded = expandCardsByDefault,
+				showWhatsNewCollapsed = showWhatsNewOnCards
+			)
+		}
+	}
+}
+
+@Composable
+private fun SourceGroupHeader(
+	source: Source,
+	count: Int
+) {
+	Row(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(top = 6.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(8.dp)
+	) {
+		SourceIcon(source = source, modifier = Modifier.size(18.dp))
+		Text(
+			text = source.name,
+			style = MaterialTheme.typography.titleSmall,
+			fontWeight = FontWeight.SemiBold,
+			color = ApkTheme.colors.textPrimary
+		)
+		Surface(
+			shape = ApkTheme.shapes.xs,
+			color = ApkTheme.colors.surfaceHighlight,
+			contentColor = ApkTheme.colors.accent
+		) {
+			Text(
+				text = count.toString(),
+				style = MaterialTheme.typography.labelSmall,
+				fontWeight = FontWeight.SemiBold,
+				modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+			)
+		}
+		HorizontalDivider(
+			modifier = Modifier.weight(1f),
+			color = ApkTheme.colors.divider
+		)
 	}
 }
 

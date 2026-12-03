@@ -421,7 +421,11 @@ private fun FourPdaBindingsDialog(
 						) {
 							Column(modifier = Modifier.weight(1f)) {
 								Text(
-									text = item.topicTitle.ifBlank { "4PDA #${item.topicId}" },
+									text = if (item.excluded) {
+										stringResource(R.string.fourpda_no_topic)
+									} else {
+										item.topicTitle.ifBlank { "4PDA #${item.topicId}" }
+									},
 									style = MaterialTheme.typography.bodyMedium,
 									fontWeight = FontWeight.SemiBold,
 									color = ApkTheme.colors.textPrimary,
@@ -430,7 +434,11 @@ private fun FourPdaBindingsDialog(
 								)
 								val filterPart = item.fileFilter.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
 								Text(
-									text = "${item.packageName} • #${item.topicId}$filterPart",
+									text = if (item.excluded) {
+										item.packageName
+									} else {
+										"${item.packageName} • #${item.topicId}$filterPart"
+									},
 									style = MaterialTheme.typography.bodySmall,
 									color = ApkTheme.colors.textSecondary,
 									maxLines = 2,
@@ -467,7 +475,7 @@ private fun FourPdaBindingsDialog(
 				viewModel.saveFourPdaTopicBinding(it)
 				editingBinding = null
 			},
-			onRemove = if (initial.topicId > 0L) {
+			onRemove = if (initial.topicId > 0L || initial.excluded) {
 				{
 					viewModel.removeFourPdaTopicBinding(initial.packageName)
 					editingBinding = null

@@ -61,6 +61,8 @@ class SearchViewModel(
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
     val useCompactView = prefs.useCompactViewFlow
+    val expandCardsByDefault = prefs.expandCardsByDefaultFlow
+    val showWhatsNewOnCards = prefs.showWhatsNewOnCardsFlow
     val portraitColumns = prefs.portraitColumnsFlow
     val landscapeColumns = prefs.landscapeColumnsFlow
     private var job: Job? = null

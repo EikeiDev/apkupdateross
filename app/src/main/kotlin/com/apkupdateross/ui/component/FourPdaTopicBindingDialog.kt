@@ -1,5 +1,6 @@
 package com.apkupdateross.ui.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +64,7 @@ fun FourPdaTopicBindingDialog(
     }
     var userEditedTopic by remember(initial) { mutableStateOf(false) }
     var searchQuery by remember(initial, appNameHint) {
-        mutableStateOf(if (initial.topicId <= 0L) appNameHint.trim() else "")
+        mutableStateOf(if (initial.topicId <= 0L && !initial.excluded) appNameHint.trim() else "")
     }
     var searchResults by remember(initial) { mutableStateOf<List<FourPdaCrawlerTopic>>(emptyList()) }
     var searching by remember(initial) { mutableStateOf(false) }
@@ -70,7 +72,7 @@ fun FourPdaTopicBindingDialog(
     var autoMatching by remember(initial) { mutableStateOf(false) }
     var matchHintRes by remember(initial) { mutableStateOf<Int?>(null) }
     var manualSearchArmed by remember(initial) {
-        mutableStateOf(onAutoMatch == null || initial.topicId > 0L || initial.packageName.isBlank())
+        mutableStateOf(onAutoMatch == null || initial.topicId > 0L || initial.excluded || initial.packageName.isBlank())
     }
 
     var packageName by remember(initial) { mutableStateOf(initial.packageName) }
@@ -78,8 +80,8 @@ fun FourPdaTopicBindingDialog(
     var fileFilter by remember(initial) { mutableStateOf(initial.fileFilter) }
     var detecting by remember(initial) { mutableStateOf(false) }
 
-    LaunchedEffect(initial.packageName, initial.topicId, onAutoMatch) {
-        if (onAutoMatch == null || initial.topicId > 0L || initial.packageName.isBlank()) {
+    LaunchedEffect(initial.packageName, initial.topicId, initial.excluded, onAutoMatch) {
+        if (onAutoMatch == null || initial.topicId > 0L || initial.excluded || initial.packageName.isBlank()) {
             return@LaunchedEffect
         }
         autoMatching = true
@@ -171,6 +173,22 @@ fun FourPdaTopicBindingDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (initial.excluded) {
+                    Surface(
+                        shape = ApkTheme.shapes.sm,
+                        color = ApkTheme.colors.surfaceHighlight,
+                        border = BorderStroke(1.dp, ApkTheme.colors.accent.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.fourpda_topic_excluded_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ApkTheme.colors.textPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = {
@@ -311,11 +329,60 @@ fun FourPdaTopicBindingDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (packageName.trim().isNotEmpty() && !initial.excluded) {
+                    Surface(
+                        shape = ApkTheme.shapes.sm,
+                        color = ApkTheme.colors.surfaceSecondary,
+                        border = BorderStroke(1.dp, ApkTheme.colors.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSave(
+                                    FourPdaTopicBinding(
+                                        packageName = packageName.trim(),
+                                        topicId = 0L,
+                                        topicTitle = "",
+                                        fileFilter = "",
+                                        excluded = true
+                                    )
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_visible_off),
+                                contentDescription = null,
+                                tint = ApkTheme.colors.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.fourpda_no_topic),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ApkTheme.colors.textPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.fourpda_no_topic_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ApkTheme.colors.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onRemove != null && initial.topicId > 0L) {
+                if (onRemove != null && (initial.topicId > 0L || initial.excluded)) {
                     TextButton(onClick = onRemove) {
                         Text(
                             text = stringResource(R.string.settings_repository_delete),
@@ -331,7 +398,8 @@ fun FourPdaTopicBindingDialog(
                                 packageName = packageName.trim(),
                                 topicId = topicId,
                                 topicTitle = topicTitle.trim(),
-                                fileFilter = fileFilter.trim()
+                                fileFilter = fileFilter.trim(),
+                                excluded = false
                             )
                         )
                     }

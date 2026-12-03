@@ -5,13 +5,25 @@ data class FourPdaTopicBinding(
     val topicId: Long = 0L,
     val topicTitle: String = "",
     val fileFilter: String = "",
+    val excluded: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 ) {
-    fun normalized(): FourPdaTopicBinding = copy(
-        packageName = packageName.trim(),
-        topicTitle = topicTitle.trim(),
-        fileFilter = fileFilter.trim()
-    )
+    fun normalized(): FourPdaTopicBinding = if (excluded) {
+        copy(
+            packageName = packageName.trim(),
+            topicId = 0L,
+            topicTitle = "",
+            fileFilter = "",
+            excluded = true
+        )
+    } else {
+        copy(
+            packageName = packageName.trim(),
+            topicTitle = topicTitle.trim(),
+            fileFilter = fileFilter.trim(),
+            excluded = false
+        )
+    }
 }
 
 enum class FourPdaBuildPreference {
@@ -40,7 +52,8 @@ data class FourPdaCrawlerAttachment(
     val versionCode: Long = 0L,
     val minSdk: Int = 0,
     val sha256: String = "",
-    val verifiedReports: Int = 0
+    val verifiedReports: Int = 0,
+    val releaseType: String = ""
 )
 
 data class FourPdaCrawlerReleaseLink(
@@ -116,6 +129,10 @@ data class FourPdaCrowdsourceFileRequest(
 data class FourPdaCrowdsourceLinkRequest(
     val packageName: String,
     val topicId: Long
+)
+
+data class FourPdaCrowdsourceExcludeRequest(
+    val packageName: String
 )
 
 data class FourPdaUpdatesRequest(

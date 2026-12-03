@@ -405,14 +405,18 @@ class SettingsViewModel(
 
 	fun saveFourPdaTopicBinding(binding: FourPdaTopicBinding) {
 		val clean = binding.normalized()
-		if (clean.packageName.isBlank() || clean.topicId <= 0L) {
+		if (clean.packageName.isBlank() || (!clean.excluded && clean.topicId <= 0L)) {
 			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_invalid)))
 			return
 		}
 		val current = prefs.fourPdaTopicBindings.get().toMutableMap()
 		current[clean.packageName] = clean.copy(updatedAt = System.currentTimeMillis())
 		prefs.setFourPdaTopicBindings(current)
-		fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
+		if (clean.excluded) {
+			fourPdaRepository.submitExcludedPackageAsync(clean.packageName)
+		} else {
+			fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
+		}
 	}
 
 	fun removeFourPdaTopicBinding(packageName: String) {
@@ -458,6 +462,8 @@ class SettingsViewModel(
 	fun getSwipeIgnoreEnabled() = prefs.swipeIgnoreEnabled.get()
 	fun getSwipeIgnoreDirection() = SwipeIgnoreDirection.fromIndex(prefs.swipeIgnoreDirection.get()).ordinal
 	fun getUseCompactView() = prefs.useCompactView.get()
+	fun getExpandCardsByDefault() = prefs.expandCardsByDefault.get()
+	fun getShowWhatsNewOnCards() = prefs.showWhatsNewOnCards.get()
 	fun getDownloadFolderLabel(uriString: String = prefs.downloadFolderUri.get()): String {
 		if (uriString.isBlank()) return stringer.get(R.string.download_folder_default)
 		return runCatching {
@@ -474,6 +480,8 @@ class SettingsViewModel(
 	}
 
 	fun setUseCompactView(b: Boolean) = prefs.setUseCompactView(b)
+	fun setExpandCardsByDefault(b: Boolean) = prefs.setExpandCardsByDefault(b)
+	fun setShowWhatsNewOnCards(b: Boolean) = prefs.setShowWhatsNewOnCards(b)
 
     fun setTheme(theme: Int) {
         prefs.theme.put(theme.coerceIn(0, THEME_MODE_CUSTOM))

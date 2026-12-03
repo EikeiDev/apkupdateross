@@ -447,4 +447,14 @@
     <string name="archive_error_no_apk">Внутри архива не найден файл APK</string>
     <string name="archive_error_too_large">Архив слишком большой для распаковки</string>
     <string name="archive_error_corrupt">Не удалось распаковать архив (повреждён или не поддерживается)</string>
+    <string name="settings_expand_cards_default">Раскрывать карточки по умолчанию</string>
+    <string name="settings_show_whats_new_cards">Показывать «Что нового» на свёрнутых карточках</string>
+    <string name="hide_this_update">Скрыть эту версию</string>
+    <string name="hide_all_app_updates">Скрыть все обновления приложения</string>
+    <string name="ignored_app_toast">Все обновления %1$s скрыты</string>
+    <string name="fourpda_no_topic">Нет темы на 4PDA</string>
+    <string name="fourpda_no_topic_desc">Пропускать это приложение при проверке 4PDA</string>
+    <string name="fourpda_topic_excluded_hint">Приложение отмечено как не имеющее темы на 4PDA и пропускается при проверке. Выберите тему ниже для привязки или нажмите «Удалить» для сброса.</string>
+    <string name="fourpda_topic_excluded">4PDA отключён для %1$s</string>
+    <string name="card_action_4pda_excluded">4PDA: нет темы</string>
 </resources>

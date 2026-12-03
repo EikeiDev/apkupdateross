@@ -130,6 +130,20 @@ internal fun InterfaceSettings(viewModel: SettingsViewModel) {
 				R.drawable.ic_visible
 			)
 			Divider(Modifier.padding(horizontal = 16.dp), color = ApkTheme.colors.divider)
+			SwitchSetting(
+				{ viewModel.getExpandCardsByDefault() },
+				{ viewModel.setExpandCardsByDefault(it) },
+				stringResource(R.string.settings_expand_cards_default),
+				R.drawable.ic_expand_more
+			)
+			Divider(Modifier.padding(horizontal = 16.dp), color = ApkTheme.colors.divider)
+			SwitchSetting(
+				{ viewModel.getShowWhatsNewOnCards() },
+				{ viewModel.setShowWhatsNewOnCards(it) },
+				stringResource(R.string.settings_show_whats_new_cards),
+				R.drawable.ic_info
+			)
+			Divider(Modifier.padding(horizontal = 16.dp), color = ApkTheme.colors.divider)
 			SliderSetting(
 				{ viewModel.getPortraitColumns().toFloat() },
 				{ viewModel.setPortraitColumns(it.toInt()) },

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -51,10 +52,13 @@ class AppsViewModel(
 
 	private val mutex = Mutex()
 	private val _searchQuery = MutableStateFlow("")
-	private val _sortMode = MutableStateFlow(AppsSortMode.NAME)
+	private val _sortMode = MutableStateFlow(
+		AppsSortMode.entries.getOrElse(prefs.appsSortMode.get()) { AppsSortMode.NAME }
+	)
 	val sortMode: StateFlow<AppsSortMode> = _sortMode.asStateFlow()
 	private var fullAppsList = emptyList<AppInstalled>()
 	val useCompactView = prefs.useCompactViewFlow
+	val expandCardsByDefault = prefs.expandCardsByDefaultFlow
 	val portraitColumns = prefs.portraitColumnsFlow
 	val landscapeColumns = prefs.landscapeColumnsFlow
 	val swipeIgnoreEnabled = prefs.swipeIgnoreEnabledFlow
@@ -66,6 +70,20 @@ class AppsViewModel(
 	private var bindAllJob: Job? = null
 	private val _state = MutableStateFlow<AppsUiState>(buildLoadingState())
 	val state: StateFlow<AppsUiState> = _state.asStateFlow()
+
+	init {
+		viewModelScope.launch(Dispatchers.Default) {
+			prefs.ignoredAppsFlow.collect { ignored ->
+				val ignoredSet = ignored.toSet()
+				mutex.withLock {
+					if (fullAppsList.isNotEmpty()) {
+						fullAppsList = fullAppsList.map { it.copy(ignored = it.packageName in ignoredSet) }
+						updateState()
+					}
+				}
+			}
+		}
+	}
 
 	fun isFourPdaEnabled(): Boolean = prefs.use4pdaFlow.value
 
@@ -119,16 +137,21 @@ class AppsViewModel(
 
 	fun saveFourPdaTopicBinding(binding: FourPdaTopicBinding) {
 		val clean = binding.normalized()
-		if (clean.packageName.isBlank() || clean.topicId <= 0L) {
+		if (clean.packageName.isBlank() || (!clean.excluded && clean.topicId <= 0L)) {
 			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_invalid)))
 			return
 		}
 		val current = prefs.fourPdaTopicBindings.get().toMutableMap()
 		current[clean.packageName] = clean.copy(updatedAt = System.currentTimeMillis())
 		prefs.setFourPdaTopicBindings(current)
-		fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
 		val appName = fullAppsList.find { it.packageName == clean.packageName }?.name ?: clean.packageName
-		snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_saved, appName)))
+		if (clean.excluded) {
+			fourPdaRepository.submitExcludedPackageAsync(clean.packageName)
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_excluded, appName)))
+		} else {
+			fourPdaRepository.submitManualLinkAsync(clean.packageName, clean.topicId)
+			snackBar.snackBar(viewModelScope, TextSnack(stringer.get(R.string.fourpda_topic_saved, appName)))
+		}
 	}
 
 	fun removeFourPdaTopicBinding(packageName: String) {
@@ -161,6 +184,7 @@ class AppsViewModel(
 	}
 
 	fun setSortMode(mode: AppsSortMode) = viewModelScope.launchWithMutex(mutex, Dispatchers.Default) {
+		prefs.appsSortMode.put(mode.ordinal)
 		_sortMode.value = mode
 		updateState()
 	}
@@ -257,7 +281,7 @@ class AppsViewModel(
 			ignored.add(packageName)
 			true
 		}
-		prefs.ignoredApps.put(ignored)
+		prefs.setIgnoredApps(ignored.distinct())
 		if (added) {
 			val appName = fullAppsList.find { it.packageName == packageName }?.name ?: packageName
 			snackBar.snackBar(

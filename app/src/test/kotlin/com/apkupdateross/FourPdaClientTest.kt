@@ -196,6 +196,9 @@ class FourPdaClientTest {
     @Test
     fun detectsBetaAlphaReleaseTypesAndValidatesUrlsAndVersions() {
         assertEquals(ReleaseType.Beta, detectFourPdaReleaseType(version = "12.46.1", postNotes = "Тип: Beta\nВерсия: 12.46.1"))
+        assertEquals(ReleaseType.Beta, detectFourPdaReleaseType(version = "12.46.1", serverReleaseType = "beta"))
+        assertEquals(ReleaseType.Alpha, detectFourPdaReleaseType(version = "12.46.1", serverReleaseType = "alpha"))
+        assertEquals(ReleaseType.PreRelease, detectFourPdaReleaseType(version = "12.46.1", serverReleaseType = "prerelease"))
         assertEquals(ReleaseType.Beta, detectFourPdaReleaseType(version = "12.46.1", postNotes = "Тип: Бета\nВерсия: 12.46.1"))
         assertEquals(ReleaseType.Alpha, detectFourPdaReleaseType(version = "12.46.1", postNotes = "Тип: Альфа\nВерсия: 12.46.1"))
         assertEquals(ReleaseType.Beta, detectFourPdaReleaseType(version = "12.46.1", releaseLabel = "Бета от 26/11/2026"))
@@ -456,5 +459,34 @@ class FourPdaClientTest {
         val gated = FourPdaTopicHtmlParser.parseTopicPage(authGateHtml, 184134L)
         assertNull(gated.topic)
         assertTrue(gated.requiresAuth)
+    }
+
+    @Test
+    fun normalizesExcludedFourPdaBinding() {
+        val excluded = com.apkupdateross.data.fourpda.FourPdaTopicBinding(
+            packageName = " app.revanced.android.gms ",
+            topicId = 123456L,
+            topicTitle = "MicroG",
+            fileFilter = "arm64",
+            excluded = true
+        ).normalized()
+        assertEquals("app.revanced.android.gms", excluded.packageName)
+        assertTrue(excluded.excluded)
+        assertEquals(0L, excluded.topicId)
+        assertEquals("", excluded.topicTitle)
+        assertEquals("", excluded.fileFilter)
+
+        val bound = com.apkupdateross.data.fourpda.FourPdaTopicBinding(
+            packageName = " com.example.app ",
+            topicId = 987654L,
+            topicTitle = " Example ",
+            fileFilter = " arm64 ",
+            excluded = false
+        ).normalized()
+        assertEquals("com.example.app", bound.packageName)
+        assertFalse(bound.excluded)
+        assertEquals(987654L, bound.topicId)
+        assertEquals("Example", bound.topicTitle)
+        assertEquals("arm64", bound.fileFilter)
     }
 }

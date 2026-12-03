@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flowOn
@@ -80,7 +81,9 @@ class UpdatesViewModel(
 	private val _updates = MutableStateFlow<List<AppUpdate>>(initialCachedUpdates)
 	private val _filterQuery = MutableStateFlow("")
 	private val _selectedSourceFilter = MutableStateFlow<String?>(null)
-	private val _sortMode = MutableStateFlow(UpdatesSortMode.NAME)
+	private val _sortMode = MutableStateFlow(
+		UpdatesSortMode.entries.getOrElse(prefs.updatesSortMode.get()) { UpdatesSortMode.NAME }
+	)
 	private val _isInitialLoading = MutableStateFlow(initialCachedUpdates.isEmpty() && prefs.autoCheckOnStart.get())
 	private val _isRefreshing = MutableStateFlow(false)
 	private val _isInstallingAll = MutableStateFlow(false)
@@ -89,6 +92,8 @@ class UpdatesViewModel(
 	private var installAllJob: Job? = null
 	private var hasAutoCheckedOnStart = false
 	val useCompactView = prefs.useCompactViewFlow
+	val expandCardsByDefault = prefs.expandCardsByDefaultFlow
+	val showWhatsNewOnCards = prefs.showWhatsNewOnCardsFlow
 	val portraitColumns = prefs.portraitColumnsFlow
 	val landscapeColumns = prefs.landscapeColumnsFlow
 	val swipeIgnoreEnabled = prefs.swipeIgnoreEnabledFlow
@@ -99,8 +104,21 @@ class UpdatesViewModel(
 	val selectedSourceFilter: StateFlow<String?> = _selectedSourceFilter.asStateFlow()
 	val sortMode: StateFlow<UpdatesSortMode> = _sortMode.asStateFlow()
 
-	val availableSources: StateFlow<List<Source>> = combine(_updates, prefs.ignoredVersionsFlow) { all, ignoredIds ->
-		all.filter { !ignoredIds.contains(it.id) }
+	private val excludedFourPdaAppsFlow = prefs.fourPdaTopicBindingsFlow
+		.map { bindings -> bindings.values.filter { it.excluded }.map { it.packageName }.toSet() }
+
+	val availableSources: StateFlow<List<Source>> = combine(
+		_updates,
+		prefs.ignoredVersionsFlow,
+		prefs.ignoredAppsFlow,
+		excludedFourPdaAppsFlow
+	) { all, ignoredIds, ignoredApps, excludedFourPda ->
+		val ignoredAppSet = ignoredApps.toSet()
+		all.filter {
+			!ignoredIds.contains(it.id) &&
+				it.packageName !in ignoredAppSet &&
+				!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+		}
 			.map { it.source }
 			.distinctBy { it.name }
 			.sortedBy { it.name.lowercase() }
@@ -114,7 +132,9 @@ class UpdatesViewModel(
 		prefs.sourcePriorityOrderFlow,
 		prefs.pinnedAppSourcesFlow,
 		_selectedSourceFilter,
-		_sortMode
+		_sortMode,
+		prefs.ignoredAppsFlow,
+		excludedFourPdaAppsFlow
 	) { values ->
 		@Suppress("UNCHECKED_CAST")
 		val all = values[0] as List<AppUpdate>
@@ -128,11 +148,19 @@ class UpdatesViewModel(
 		val pinnedSources = values[5] as Map<String, String>
 		val sourceFilter = values[6] as String?
 		val sort = values[7] as UpdatesSortMode
+		@Suppress("UNCHECKED_CAST")
+		val ignoredApps = (values[8] as List<String>).toSet()
+		@Suppress("UNCHECKED_CAST")
+		val excludedFourPda = values[9] as Set<String>
 
 		if (loading && all.isEmpty()) return@combine UpdatesUiState.Loading
 
-		val filtered = all.filter { !ignoredIds.contains(it.id) }
-		val grouped = groupUpdates(filtered, priorityOrder, pinnedSources, sourceFilter, sort)
+		val filtered = all.filter {
+			!ignoredIds.contains(it.id) &&
+				it.packageName !in ignoredApps &&
+				!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+		}
+		val grouped = groupUpdates(filtered, priorityOrder, pinnedSources, sourceFilter, sort, ignoredApps)
 		
 		val result = if (query.isNotBlank()) {
 			grouped.filter { g ->
@@ -153,9 +181,19 @@ class UpdatesViewModel(
 			updateSelfUpdateCandidate(updates)
 		}.launchIn(viewModelScope)
 
-		kotlinx.coroutines.flow.combine(_updates, prefs.ignoredVersionsFlow) { updates, ignoredIds ->
-			val filtered = updates.filter { !ignoredIds.contains(it.id) }
-			val count = groupUpdates(filtered).size
+		kotlinx.coroutines.flow.combine(
+			_updates,
+			prefs.ignoredVersionsFlow,
+			prefs.ignoredAppsFlow,
+			excludedFourPdaAppsFlow
+		) { updates, ignoredIds, ignoredApps, excludedFourPda ->
+			val ignoredAppSet = ignoredApps.toSet()
+			val filtered = updates.filter {
+				!ignoredIds.contains(it.id) &&
+					it.packageName !in ignoredAppSet &&
+					!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+			}
+			val count = groupUpdates(filtered, ignoredApps = ignoredAppSet).size
 			badger.changeUpdatesBadge(if (count > 0) count.toString() else "")
 		}.launchIn(viewModelScope)
 
@@ -208,6 +246,7 @@ class UpdatesViewModel(
 	}
 
 	fun setSortMode(mode: UpdatesSortMode) {
+		prefs.updatesSortMode.put(mode.ordinal)
 		_sortMode.value = mode
 	}
 
@@ -380,6 +419,31 @@ class UpdatesViewModel(
 		prefs.setIgnoredVersions(ignored.distinct(), ignoredInfos.distinctBy { it.id })
 	}
 
+	fun ignoreApp(packageName: String, appName: String) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+		if (packageName.isBlank()) return@launchWithMutex
+		val ignored = prefs.ignoredApps.get().toMutableList()
+		if (!ignored.contains(packageName)) {
+			ignored.add(packageName)
+			prefs.setIgnoredApps(ignored.distinct())
+			snackBar.snackBar(
+				viewModelScope,
+				com.apkupdateross.data.snack.ActionSnack(
+					message = stringer.get(R.string.ignored_app_toast, appName.ifBlank { packageName }),
+					actionLabel = stringer.get(R.string.undo),
+					action = { unignoreApp(packageName) }
+				)
+			)
+		}
+	}
+
+	fun unignoreApp(packageName: String) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+		if (packageName.isBlank()) return@launchWithMutex
+		val ignored = prefs.ignoredApps.get().toMutableList()
+		if (ignored.remove(packageName)) {
+			prefs.setIgnoredApps(ignored.distinct())
+		}
+	}
+
 	fun installAllCount(groups: List<GroupedAppUpdate>): Int =
 		bulkInstallTargets(groups, prefs.installMode.get()).size
 
@@ -514,11 +578,12 @@ class UpdatesViewModel(
 		sourcePriorityOrder: List<String> = prefs.sourcePriorityOrderFlow.value,
 		pinnedSources: Map<String, String> = prefs.pinnedAppSourcesFlow.value,
 		sourceFilter: String? = null,
-		sortMode: UpdatesSortMode = UpdatesSortMode.NAME
+		sortMode: UpdatesSortMode = UpdatesSortMode.NAME,
+		ignoredApps: Set<String> = prefs.ignoredAppsFlow.value.toSet()
 	): List<GroupedAppUpdate> {
 		val ignoredVersions = try { prefs.ignoredVersions.get() } catch (e: Exception) { emptyList() }
 		val grouped = updates
-			.filter { !ignoredVersions.contains(it.id) }
+			.filter { !ignoredVersions.contains(it.id) && it.packageName !in ignoredApps }
 			.filter { sourceFilter == null || it.source.name == sourceFilter }
 			.groupBy { it.packageName }
 			.map { (packageName, list) ->

@@ -473,4 +473,14 @@
     <string name="archive_error_no_apk">No APK file found inside the archive</string>
     <string name="archive_error_too_large">Archive is too large to extract</string>
     <string name="archive_error_corrupt">Failed to extract archive (corrupted or unsupported format)</string>
+    <string name="settings_expand_cards_default">Expand cards by default</string>
+    <string name="settings_show_whats_new_cards">Show \"What\'s new\" on collapsed cards</string>
+    <string name="hide_this_update">Ignore this update</string>
+    <string name="hide_all_app_updates">Ignore all updates for this app</string>
+    <string name="ignored_app_toast">All updates for %1$s hidden</string>
+    <string name="fourpda_no_topic">No topic on 4PDA</string>
+    <string name="fourpda_no_topic_desc">Skip this app during 4PDA checks</string>
+    <string name="fourpda_topic_excluded_hint">This app is marked as having no 4PDA topic and is skipped during 4PDA checks. Select a topic below to bind one, or tap Delete to reset.</string>
+    <string name="fourpda_topic_excluded">4PDA skipped for %1$s</string>
+    <string name="card_action_4pda_excluded">4PDA: No topic</string>
 </resources>

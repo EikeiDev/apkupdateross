@@ -164,6 +164,8 @@ fun SearchScreenSuccess(
 ) = Column {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val expandCardsByDefault by viewModel.expandCardsByDefault.collectAsStateWithLifecycle()
+    val showWhatsNewOnCards by viewModel.showWhatsNewOnCards.collectAsStateWithLifecycle()
     val updates = state.updates
     var pendingDownload by remember { mutableStateOf<AppUpdate?>(null) }
     var choiceDialogState by remember { mutableStateOf<Pair<AppUpdate, Boolean>?>(null) }
@@ -234,7 +236,9 @@ fun SearchScreenSuccess(
             } else {
                 SearchItem(grouped, compactMode, installAction, { viewModel.cancel(it) },
                     onDownload = downloadAction,
-                    onOpenPage = { viewModel.openSourcePage(it, uriHandler) }
+                    onOpenPage = { viewModel.openSourcePage(it, uriHandler) },
+                    defaultExpanded = expandCardsByDefault,
+                    showWhatsNewCollapsed = showWhatsNewOnCards
                 )
             }
         }

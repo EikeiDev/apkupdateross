@@ -65,4 +65,44 @@ class UptodownCompatibilityTest {
             )
         )
     }
+
+    @Test
+    fun rejectsVersionCodeDowngradeForNormalInstalledVersionCodesInPrivilegedMode() {
+        assertFalse(
+            isUptodownVersionNewer(
+                remoteVersion = "8.93.2.3699678",
+                remoteVersionCode = 852L,
+                installedVersion = "8.81.1.3344425",
+                installedVersionCode = 900L,
+                allowVersionCodeDowngrade = true
+            )
+        )
+        assertFalse(
+            isUptodownVersionNewer(
+                remoteVersion = "8.93.2.3699678",
+                remoteVersionCode = 852L,
+                installedVersion = "8.81.1.3344425",
+                installedVersionCode = Int.MAX_VALUE.toLong(),
+                allowVersionCodeDowngrade = true
+            )
+        )
+        assertTrue(
+            isUptodownVersionNewer(
+                remoteVersion = "8.93.2.3699678",
+                remoteVersionCode = 852L,
+                installedVersion = "8.81.1.3344425",
+                installedVersionCode = Int.MAX_VALUE.toLong() + 1L,
+                allowVersionCodeDowngrade = true
+            )
+        )
+        assertFalse(
+            isUptodownVersionNewer(
+                remoteVersion = "8.81.1.3344425",
+                remoteVersionCode = 852L,
+                installedVersion = "8.81.1.3344425",
+                installedVersionCode = Long.MAX_VALUE,
+                allowVersionCodeDowngrade = true
+            )
+        )
+    }
 }

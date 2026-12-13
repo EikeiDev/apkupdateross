@@ -490,7 +490,12 @@ internal fun isUptodownVersionNewer(
     installedVersionCode: Long,
     allowVersionCodeDowngrade: Boolean = false
 ): Boolean {
-    if (!allowVersionCodeDowngrade && installedVersionCode > 0L && remoteVersionCode > 0L && remoteVersionCode < installedVersionCode) {
+    if (
+        installedVersionCode > 0L &&
+        remoteVersionCode > 0L &&
+        remoteVersionCode < installedVersionCode &&
+        (!allowVersionCodeDowngrade || installedVersionCode <= Int.MAX_VALUE.toLong())
+    ) {
         return false
     }
     val comparison = runCatching { Version(remoteVersion).compareTo(Version(installedVersion)) }.getOrNull()

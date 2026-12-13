@@ -262,10 +262,10 @@
     <string name="uptodown_download_failed">Uptodown download failed.</string>
     <string name="uptodown_download_saved">Saved to download folder.</string>
     <string name="link_not_available">Link not available.</string>
-    <string name="release_type_stable" translatable="false">Stable</string>
-    <string name="release_type_beta" translatable="false">Beta</string>
-    <string name="release_type_alpha" translatable="false">Alpha</string>
-    <string name="release_type_pre_release" translatable="false">Pre-release</string>
+    <string name="release_type_stable">Stable</string>
+    <string name="release_type_beta">Beta</string>
+    <string name="release_type_alpha">Alpha</string>
+    <string name="release_type_pre_release">Pre-release</string>
 
     // Notifications
     <string name="notification_channel_name">Updates</string>
@@ -483,4 +483,6 @@
     <string name="fourpda_topic_excluded_hint">This app is marked as having no 4PDA topic and is skipped during 4PDA checks. Select a topic below to bind one, or tap Delete to reset.</string>
     <string name="fourpda_topic_excluded">4PDA skipped for %1$s</string>
     <string name="card_action_4pda_excluded">4PDA: No topic</string>
+    <string name="language_zh_hans" translatable="false">简体中文</string>
+    <string name="language_zh_hant" translatable="false">繁體中文</string>
 </resources>

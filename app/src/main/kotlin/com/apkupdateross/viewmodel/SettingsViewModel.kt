@@ -497,7 +497,8 @@ class SettingsViewModel(
 	fun getAutoCheckOnStart() = prefs.autoCheckOnStart.get()
 	fun setAutoCheckOnStart(enabled: Boolean) = prefs.autoCheckOnStart.put(enabled)
 
-	fun getAppLanguageIndex(): Int = LocaleHelper.indexForTag(prefs.appLanguage.get())
+	fun getAppLanguageIndex(context: Context): Int =
+		LocaleHelper.indexForTag(LocaleHelper.currentTag(context, prefs.appLanguage.get()))
 	fun setAppLanguage(context: Context, index: Int) {
 		val tag = LocaleHelper.tagForIndex(index)
 		prefs.appLanguage.put(tag)

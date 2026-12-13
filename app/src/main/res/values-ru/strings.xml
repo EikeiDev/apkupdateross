@@ -457,4 +457,8 @@
     <string name="fourpda_topic_excluded_hint">Приложение отмечено как не имеющее темы на 4PDA и пропускается при проверке. Выберите тему ниже для привязки или нажмите «Удалить» для сброса.</string>
     <string name="fourpda_topic_excluded">4PDA отключён для %1$s</string>
     <string name="card_action_4pda_excluded">4PDA: нет темы</string>
+    <string name="release_type_stable">Стабильная</string>
+    <string name="release_type_beta">Бета</string>
+    <string name="release_type_alpha">Альфа</string>
+    <string name="release_type_pre_release">Предварительная</string>
 </resources>

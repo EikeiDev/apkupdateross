@@ -201,9 +201,11 @@ class Downloader(
         httpClient: OkHttpClient,
         requestHeaders: Map<String, String>
     ): ActiveResponse {
+        if (isFourPdaUrl(url)) {
+            return executeFourPdaDownload(id, url, httpClient, requestHeaders)
+        }
         var verifiedUrl: String? = null
         var verificationAttempts = 0
-        var fourPdaAuthAttempts = 0
 
         while (true) {
             try {
@@ -217,29 +219,6 @@ class Downloader(
                 }
                 val responseUrl = response.request.url.toString()
                 val isApkMirrorRequest = isApkMirrorUrl(url) || isApkMirrorUrl(responseUrl)
-                val isFourPdaRequest = isFourPdaUrl(url) || isFourPdaUrl(responseUrl)
-
-                if (isFourPdaRequest && isFourPdaExpiredDownloadResponse(
-                        httpCode = response.code,
-                        contentType = response.header("Content-Type"),
-                        finalUrl = responseUrl
-                    )
-                ) {
-                    val code = response.code
-                    val wasLoggedIn = fourPdaSession.isLoggedIn()
-                    response.close()
-                    unregisterCall(id, call)
-                    if (fourPdaAuthAttempts >= MAX_FOURPDA_AUTH_ATTEMPTS || fourPdaAuthCoordinator == null) {
-                        throw NonRetryableDownloadException("4PDA session expired or sign-in required (HTTP $code)")
-                    }
-                    val loginResult = fourPdaAuthCoordinator.requestLogin(sessionExpired = wasLoggedIn)
-                        ?: throw NonRetryableDownloadException("4PDA sign-in required; open APKUpdater OSS to sign in")
-                    if (loginResult.cookies.isBlank()) {
-                        throw NonRetryableDownloadException("4PDA sign-in did not produce session cookies")
-                    }
-                    fourPdaAuthAttempts++
-                    continue
-                }
 
                 if (response.code != 403 || !isApkMirrorRequest) return ActiveResponse(call, response)
 
@@ -263,6 +242,150 @@ class Downloader(
                 ).resolvedUrl
                 verificationAttempts++
             }
+        }
+    }
+
+    private fun executeFourPdaDownload(
+        id: Int,
+        initialUrl: String,
+        httpClient: OkHttpClient,
+        requestHeaders: Map<String, String>
+    ): ActiveResponse {
+        val noRedirectClient = httpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        var fourPdaAuthAttempts = 0
+
+        while (true) {
+            val wasLoggedIn = fourPdaSession.isLoggedIn()
+            var cookieHeader = fourPdaSession.cookieHeaderFor(initialUrl).orEmpty()
+            var currentUrl = initialUrl.trim()
+            var referer = "https://4pda.to/forum/"
+            val visitedUrls = LinkedHashSet<String>().apply { add(currentUrl) }
+            var authRequiredReason: String? = null
+
+            for (hop in 0..MAX_FOURPDA_REDIRECTS) {
+                if (cancelledIds.contains(id)) {
+                    throw IOException("Download cancelled")
+                }
+                val is4pdaHost = isFourPdaUrl(currentUrl)
+                val request = Request.Builder()
+                    .url(currentUrl)
+                    .apply {
+                        requestHeaders.forEach { (name, value) -> header(name, value) }
+                        header("Accept", "*/*")
+                        header("User-Agent", fourPdaSession.userAgentOr(AppUserAgent.value))
+                        if (is4pdaHost) {
+                            header("Referer", referer)
+                            if (cookieHeader.isNotBlank()) {
+                                header("Cookie", cookieHeader)
+                            }
+                        }
+                    }
+                    .build()
+
+                val call = registerCall(id, noRedirectClient.newCall(request))
+                val response = try {
+                    call.execute()
+                } catch (error: Throwable) {
+                    unregisterCall(id, call)
+                    throw error
+                }
+
+                val setCookies = response.headers("Set-Cookie")
+                var cookiesChanged = false
+                if (is4pdaHost && setCookies.isNotEmpty()) {
+                    val updated = applySetCookieHeaders(cookieHeader, setCookies)
+                    cookiesChanged = updated != cookieHeader
+                    cookieHeader = updated
+                    if (hasValidFourPdaSession(updated)) {
+                        fourPdaSession.updateCookiesFromResponse(setCookies)
+                    }
+                }
+
+                if (response.code in FOURPDA_REDIRECT_CODES) {
+                    val location = response.header("Location")?.trim().orEmpty()
+                    Log.w(
+                        "Downloader",
+                        "4PDA redirect #$hop: HTTP ${response.code} $currentUrl -> $location " +
+                            "(setCookies=${setCookies.size}, cookiesChanged=$cookiesChanged)"
+                    )
+                    val resolvedTarget = if (location.isNotBlank()) {
+                        response.request.url.resolve(location)?.let { target ->
+                            val hostLower = target.host.lowercase(Locale.ROOT)
+                            val is4pdaTarget = hostLower == "4pda.to" || hostLower.endsWith(".4pda.to") ||
+                                hostLower == "4pda.ru" || hostLower.endsWith(".4pda.ru")
+                            if (!target.isHttps && is4pdaTarget) {
+                                target.newBuilder().scheme("https").build()
+                            } else {
+                                target
+                            }
+                        }
+                    } else null
+                    val redirectCode = response.code
+                    response.close()
+                    unregisterCall(id, call)
+
+                    if (resolvedTarget == null) {
+                        throw IOException("4PDA redirect without valid Location header (HTTP $redirectCode)")
+                    }
+                    if (!resolvedTarget.isHttps) {
+                        throw IOException("Download redirected to an insecure URL")
+                    }
+                    val nextUrl = resolvedTarget.toString()
+                    val lowerNext = nextUrl.lowercase(Locale.ROOT)
+                    if (lowerNext.contains("act=auth") || lowerNext.contains("act=login")) {
+                        authRequiredReason = "redirected to login ($nextUrl)"
+                        break
+                    }
+                    if (is4pdaHost && wasLoggedIn && !hasValidFourPdaSession(cookieHeader)) {
+                        authRequiredReason = "session invalidated by Set-Cookie (HTTP $redirectCode)"
+                        break
+                    }
+                    val alreadyVisited = !visitedUrls.add(nextUrl)
+                    if ((nextUrl == currentUrl && !cookiesChanged) || (alreadyVisited && !cookiesChanged) || hop >= MAX_FOURPDA_REDIRECTS) {
+                        Log.w("Downloader", "4PDA redirect loop detected at hop $hop: $currentUrl -> $nextUrl")
+                        authRequiredReason = "redirect loop (HTTP $redirectCode -> $nextUrl)"
+                        break
+                    }
+                    referer = currentUrl
+                    currentUrl = nextUrl
+                    continue
+                }
+
+                val finalUrl = response.request.url.toString()
+                if (isFourPdaExpiredDownloadResponse(
+                        httpCode = response.code,
+                        contentType = response.header("Content-Type"),
+                        finalUrl = finalUrl
+                    )
+                ) {
+                    val code = response.code
+                    response.close()
+                    unregisterCall(id, call)
+                    authRequiredReason = "HTTP $code"
+                    break
+                }
+
+                return ActiveResponse(call, response)
+            }
+
+            if (authRequiredReason != null) {
+                Log.w("Downloader", "4PDA auth required for $initialUrl: $authRequiredReason")
+                if (fourPdaAuthAttempts >= MAX_FOURPDA_AUTH_ATTEMPTS || fourPdaAuthCoordinator == null) {
+                    throw NonRetryableDownloadException("4PDA session expired or sign-in required ($authRequiredReason)")
+                }
+                val loginResult = fourPdaAuthCoordinator.requestLogin(sessionExpired = wasLoggedIn)
+                    ?: throw NonRetryableDownloadException("4PDA sign-in required; open APKUpdater OSS to sign in")
+                if (loginResult.cookies.isBlank()) {
+                    throw NonRetryableDownloadException("4PDA sign-in did not produce session cookies")
+                }
+                fourPdaAuthAttempts++
+                continue
+            }
+
+            throw NonRetryableDownloadException("4PDA download failed after too many redirects")
         }
     }
 
@@ -418,6 +541,8 @@ private val RETRYABLE_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
 private const val APKMIRROR_BASE_URL = "https://www.apkmirror.com"
 private const val MAX_APKMIRROR_VERIFICATION_ATTEMPTS = 1
 private const val MAX_FOURPDA_AUTH_ATTEMPTS = 1
+private const val MAX_FOURPDA_REDIRECTS = 10
+private val FOURPDA_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 private val APKMIRROR_USER_AGENT: String
     get() = AppUserAgent.value
 

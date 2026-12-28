@@ -489,4 +489,28 @@ class FourPdaClientTest {
         assertEquals("Example", bound.topicTitle)
         assertEquals("arm64", bound.fileFilter)
     }
+
+    @Test
+    fun appliesAndExpiresSetCookieHeadersForFourPdaRedirects() {
+        val initial = "member_id=12345; pass_hash=abcdef123456; s=old_token"
+        val updated = com.apkupdateross.util.applySetCookieHeaders(
+            initial,
+            listOf(
+                "s=new_token; Path=/; Secure; HttpOnly",
+                "dl_guard=xyz987; Path=/forum/dl/; Max-Age=300",
+                "obsolete=1; Max-Age=0; Path=/"
+            )
+        )
+        assertTrue(com.apkupdateross.util.hasValidFourPdaSession(updated))
+        assertEquals("new_token", com.apkupdateross.util.extractCookieValue(updated, "s"))
+        assertEquals("xyz987", com.apkupdateross.util.extractCookieValue(updated, "dl_guard"))
+        assertNull(com.apkupdateross.util.extractCookieValue(updated, "obsolete"))
+
+        val invalidated = com.apkupdateross.util.applySetCookieHeaders(
+            updated,
+            listOf("pass_hash=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+        )
+        assertFalse(com.apkupdateross.util.hasValidFourPdaSession(invalidated))
+        assertNull(com.apkupdateross.util.extractCookieValue(invalidated, "pass_hash"))
+    }
 }

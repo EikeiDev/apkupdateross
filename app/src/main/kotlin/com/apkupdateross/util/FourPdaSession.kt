@@ -53,6 +53,19 @@ class FourPdaSession(
         val stored = prefs.fourPdaCookies.get().trim()
         return stored.takeIf { hasValidFourPdaSession(it) }
     }
+
+    fun updateCookiesFromResponse(setCookieHeaders: List<String>) {
+        if (setCookieHeaders.isEmpty()) return
+        val current = prefs.fourPdaCookies.get().trim()
+        val updated = applySetCookieHeaders(current, setCookieHeaders)
+        if (updated != current && hasValidFourPdaSession(updated)) {
+            prefs.fourPdaCookies.put(updated)
+            extractFourPdaMemberId(updated)?.let { id ->
+                prefs.fourPdaUserId.put(id)
+                _loggedInUserId.value = id
+            }
+        }
+    }
 }
 
 internal fun clearFourPdaAuthCookiesInWebView(onComplete: (() -> Unit)? = null) {
@@ -158,4 +171,46 @@ internal fun hasValidFourPdaSession(cookieHeader: String?): Boolean {
     return memberId.isNotEmpty() &&
         passHash.length >= 8 &&
         !passHash.equals("deleted", ignoreCase = true)
+}
+
+internal fun applySetCookieHeaders(
+    currentCookieHeader: String?,
+    setCookieHeaders: List<String>
+): String {
+    val cookies = linkedMapOf<String, String>()
+    currentCookieHeader.orEmpty().split(';').forEach { raw ->
+        val trimmed = raw.trim()
+        val sep = trimmed.indexOf('=')
+        if (sep > 0) {
+            val name = trimmed.substring(0, sep).trim()
+            if (name.isNotEmpty()) {
+                cookies[name.lowercase(Locale.ROOT)] = "$name=${trimmed.substring(sep + 1).trim()}"
+            }
+        }
+    }
+    setCookieHeaders.forEach { header ->
+        val parts = header.split(';')
+        val nameValue = parts.firstOrNull()?.trim().orEmpty()
+        val sep = nameValue.indexOf('=')
+        if (sep <= 0) return@forEach
+        val name = nameValue.substring(0, sep).trim()
+        val value = nameValue.substring(sep + 1).trim()
+        if (name.isEmpty()) return@forEach
+
+        val attrs = parts.drop(1).map { it.trim().lowercase(Locale.ROOT) }
+        val expiredByMaxAge = attrs.any { attr ->
+            attr.startsWith("max-age=") && (attr.substringAfter('=').trim().toLongOrNull() ?: 1L) <= 0L
+        }
+        val expiredByDate = attrs.any { attr ->
+            attr.startsWith("expires=") && attr.contains("1970")
+        }
+        val deleted = value.isEmpty() || value.equals("deleted", ignoreCase = true)
+
+        if (expiredByMaxAge || expiredByDate || deleted) {
+            cookies.remove(name.lowercase(Locale.ROOT))
+        } else {
+            cookies[name.lowercase(Locale.ROOT)] = "$name=$value"
+        }
+    }
+    return cookies.values.joinToString("; ")
 }

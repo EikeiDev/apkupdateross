@@ -90,9 +90,11 @@ internal fun InterfaceSettings(viewModel: SettingsViewModel) {
 				listOf(
 					stringResource(R.string.language_system),
 					stringResource(R.string.language_english),
-					stringResource(R.string.language_russian)
+					stringResource(R.string.language_russian),
+					stringResource(R.string.language_zh_hans),
+					stringResource(R.string.language_zh_hant)
 				),
-				{ viewModel.getAppLanguageIndex() },
+				{ viewModel.getAppLanguageIndex(context) },
 				{ viewModel.setAppLanguage(context, it) },
 				R.drawable.ic_info
 			)

@@ -9,6 +9,23 @@ import org.w3c.dom.Element
 class LocalizationParityTest {
 
     @Test
+    fun `both Chinese scripts cover every resource and preserve format arguments`() {
+        val english = parseResources("values")
+        for (directory in listOf("values-b+zh+Hans", "values-b+zh+Hant")) {
+            val localized = parseResources(directory)
+            assertEquals(directory, english.strings.keys, localized.strings.keys)
+            assertEquals(directory, english.plurals.keys, localized.plurals.keys)
+            english.strings.forEach { (name, value) ->
+                assertEquals("$directory/$name", placeholders(value), placeholders(localized.strings.getValue(name)))
+            }
+            english.plurals.forEach { (name, items) ->
+                val other = localized.plurals.getValue(name).getValue("other")
+                assertEquals("$directory/$name", placeholders(items.getValue("other")), placeholders(other))
+            }
+        }
+    }
+
+    @Test
     fun `russian locale contains every translatable english resource`() {
         val english = parseResources("values")
         val russian = parseResources("values-ru")

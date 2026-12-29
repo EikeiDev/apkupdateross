@@ -46,11 +46,12 @@ This project is a heavily reworked fork of the original [APKUpdater](https://git
 ## Features
 
 ### Update Discovery & Control
-- **13 update sources in one place** — matching updates from multiple stores are grouped into a single card where you can switch sources in one tap.
-- **Source priority & per-app pinning** — define your preferred ranking order when versions match, or pin a specific source for any individual app.
-- **Release type filtering** — clear `Stable`, `Beta`, `Alpha`, and `Pre-release` badges with independent toggles to hide pre-release builds.
-- **Flexible sorting & filtering** — sort apps and updates, filter by source, run single-app checks from the `Apps` tab, stop an active scan, or retry failed sources individually.
-- **Ignore controls & gestures** — hide specific versions or entire apps using buttons or configurable swipe gestures.
+- **14 update sources in one place** — matching updates from multiple stores are grouped into a single card where you can switch sources in one tap.
+- **Source priority, pinning & per-app filtering** — define your preferred ranking order when versions match, pin a source, hide specific sources for an app, or restrict an app to a single exclusive source (e.g. RuStore only).
+- **Release type filtering** — localized `Stable`, `Beta`, `Alpha`, and `Pre-release` badges with independent toggles to hide pre-release builds.
+- **Flexible sorting & filtering** — persistent sorting across restarts (including grouping updates by source), source filter chips, single-app checks from the `Apps` tab, scan cancellation, and per-source retry for failed checks.
+- **Ignore controls & gestures** — hide specific versions, sources, or entire apps (including future updates) via menus or configurable swipe gestures.
+- **4PDA integration** — optional source with build preference (originals / mods / ask), manual and batch topic binding, per-app exclusion, release post notes, and built-in sign-in for direct APK downloads.
 - **Smart custom git repositories** — paste a GitHub, GitLab, or Codeberg URL (or share it directly from your browser) to automatically detect the package, releases, and compatible APK.
 
 ### Installation & Packages
@@ -69,8 +70,8 @@ This project is a heavily reworked fork of the original [APKUpdater](https://git
 
 ### Interface & Customization
 - **Material 3 & Material You** — System, Dark, Light, and Custom themes (accent, background, cards, bottom bar) plus dynamic colors on Android 12+.
-- **Adaptive layouts** — compact mode and customizable portrait/landscape grid column counts.
-- **In-app language switcher** — switch between System, English, and Russian without changing the device language.
+- **Flexible cards & layouts** — compact mode, expand cards by default, show "What's new" previews on collapsed cards, and customizable portrait/landscape grid column counts.
+- **In-app language switcher** — switch between System, English, Russian, Simplified Chinese (`简体中文`), and Traditional Chinese (`繁體中文`) without changing the device language (plus Android 13+ system per-app language support).
 - **Data & diagnostics** — custom download folder picker, download and store cache cleanup, settings backup/restore (excluding secrets), and one-tap app list / log export.
 
 ---
@@ -98,7 +99,8 @@ This project is a heavily reworked fork of the original [APKUpdater](https://git
 | **APK20** | Off | Search, APK variants, and compatibility checks |
 | **Uptodown** | Off | Search, `APK` / `XAPK` / `APKS`, direct download, and WebView fallback |
 | **AppGallery (Huawei)** | Off | Search and updates with full region picker (`Auto` or any ISO country) |
-| **Galaxy Store (Samsung)** | Off | Search and updates for International and China (CN) catalogs |
+| **Galaxy Store (Samsung)** | On | Search and updates for International and China (CN) catalogs |
+| **4PDA** | Off | Search and updates from 4PDA forum topics, original/mod build filter, topic binding, release notes, and direct downloads after sign-in |
 
 > [!NOTE]
 > Sources marked **Off** can be enabled anytime in **Settings → Sources**. Third-party stores rely on public APIs or web pages and may occasionally rate-limit or change structure on their end.
@@ -109,11 +111,11 @@ This project is a heavily reworked fork of the original [APKUpdater](https://git
 
 | Category | What's Inside |
 | --- | --- |
-| **Sources** | App stores, GitHub / GitLab / Codeberg tokens, custom git & F-Droid repositories, AppGallery & Galaxy Store regions |
-| **Updates** | `Alpha` / `Beta` / `Pre-release` filters, source priority, pinned app sources, startup check, ignored updates, history, and metrics |
+| **Sources** | App stores (including 4PDA & build preferences), GitHub / GitLab / Codeberg tokens, custom git & F-Droid repositories, AppGallery & Galaxy Store regions |
+| **Updates** | `Alpha` / `Beta` / `Pre-release` filters, source priority, pinned & hidden app sources, startup check, ignored updates, history, and metrics |
 | **Notifications** | Background check schedule, Wi-Fi-only checks, automatic installation (Root / Shizuku), and notification event toggles |
 | **Install** | Installation method (System installer, Root, Shizuku) and live access checks |
-| **Interface** | In-app language, theme & Material You, custom colors, swipe gestures, text animations, compact mode, and grid columns |
+| **Interface** | In-app language, theme & Material You, custom colors, default card expansion & "What's new" preview, swipe gestures, text animations, compact mode, and grid columns |
 | **Network** | Default source & Google Play timeouts, HTTP / SOCKS5 proxy configuration, and connection test |
 | **Data & diagnostics** | Local package installer, save folder selection, cache cleanup, settings export/import, app list & log copy |
 | **About** | App version, GitHub & donation links, GPL v3.0 license, and credits |
@@ -176,7 +178,7 @@ Without these properties, `assembleRelease` will fail with a configuration error
 
 - **Zero ads, zero telemetry** — no ad SDKs, trackers, or analytics are included.
 - **Direct from sources** — APKUpdater OSS is not an app store and does not host APK files; all metadata and downloads come directly from the sources you enable.
-- **Safe settings export** — API tokens (GitHub, GitLab, Codeberg), proxy credentials, Google Play auth data, and transient caches are automatically excluded from exported backups.
+- **Safe settings export** — API tokens (GitHub, GitLab, Codeberg), proxy credentials, Google Play and 4PDA session data, and transient caches are automatically excluded from exported backups.
 - **Transparent installs** — in standard mode, Android always prompts for install confirmation; unattended installs are only active when you explicitly configure Root or Shizuku.
 
 > [!TIP]
@@ -213,7 +215,7 @@ If **APKUpdater OSS** is useful to you, consider supporting continued developmen
 
 ## Translations & License
 
-The app ships with full **English** and **Russian** localizations, verified for key and placeholder parity via automated unit tests.
+The app ships with full **English**, **Russian**, **Simplified Chinese (`简体中文`)**, and **Traditional Chinese (`繁體中文`)** localizations, verified for key and placeholder parity via automated unit tests.
 
 - **APKUpdater OSS** — Copyright © 2026 [NotDev (EikeiDev)](https://github.com/EikeiDev)
 - **Original APKUpdater** — Copyright © 2016–2024 [rumboalla](https://github.com/rumboalla)

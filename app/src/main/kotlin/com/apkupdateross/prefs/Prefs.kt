@@ -104,6 +104,8 @@ class Prefs(
 	val cachedUpdates = json("cachedUpdates", emptyList<CachedUpdateEntry>(), true)
 	val sourcePriorityOrder = json("sourcePriorityOrder", defaultSourcePriorityOrder, true)
 	val pinnedAppSources = json("pinnedAppSources", emptyMap<String, String>(), true)
+	val ignoredAppSources = json("ignoredAppSources", emptyMap<String, List<String>>(), true)
+	val exclusiveAppSources = json("exclusiveAppSources", emptyMap<String, String>(), true)
 	val useCompactView = boolean("useCompactView", defValue = false, backed = true)
 	val expandCardsByDefault = boolean("expandCardsByDefault", defValue = false, backed = true)
 	val showWhatsNewOnCards = boolean("showWhatsNewOnCards", defValue = false, backed = true)
@@ -162,6 +164,12 @@ class Prefs(
 
 	private val _pinnedAppSourcesFlow = kotlinx.coroutines.flow.MutableStateFlow(pinnedAppSources.get())
 	val pinnedAppSourcesFlow = _pinnedAppSourcesFlow.asStateFlow()
+
+	private val _ignoredAppSourcesFlow = kotlinx.coroutines.flow.MutableStateFlow(ignoredAppSources.get())
+	val ignoredAppSourcesFlow = _ignoredAppSourcesFlow.asStateFlow()
+
+	private val _exclusiveAppSourcesFlow = kotlinx.coroutines.flow.MutableStateFlow(exclusiveAppSources.get())
+	val exclusiveAppSourcesFlow = _exclusiveAppSourcesFlow.asStateFlow()
 
 	private val _fourPdaTopicBindingsFlow = kotlinx.coroutines.flow.MutableStateFlow(fourPdaTopicBindings.get())
 	val fourPdaTopicBindingsFlow = _fourPdaTopicBindingsFlow.asStateFlow()
@@ -259,6 +267,68 @@ class Prefs(
 		}
 		pinnedAppSources.put(current)
 		_pinnedAppSourcesFlow.value = current
+	}
+
+	fun setIgnoredAppSources(packageName: String, sources: List<String>) {
+		val current = ignoredAppSources.get().toMutableMap()
+		val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+		if (cleaned.isEmpty()) {
+			current.remove(packageName)
+		} else {
+			current[packageName] = cleaned
+		}
+		ignoredAppSources.put(current)
+		_ignoredAppSourcesFlow.value = current
+	}
+
+	fun addIgnoredAppSource(packageName: String, sourceName: String) {
+		val cleanSource = sourceName.trim()
+		if (packageName.isBlank() || cleanSource.isBlank()) return
+		val current = ignoredAppSources.get().toMutableMap()
+		val updated = (current[packageName].orEmpty() + cleanSource).distinct()
+		current[packageName] = updated
+		ignoredAppSources.put(current)
+		_ignoredAppSourcesFlow.value = current
+
+		val exclusive = exclusiveAppSources.get()
+		if (exclusive[packageName]?.equals(cleanSource, ignoreCase = true) == true) {
+			setExclusiveAppSource(packageName, null)
+		}
+	}
+
+	fun removeIgnoredAppSource(packageName: String, sourceName: String) {
+		val current = ignoredAppSources.get().toMutableMap()
+		val existing = current[packageName] ?: return
+		val updated = existing.filterNot { it.equals(sourceName, ignoreCase = true) }
+		if (updated.isEmpty()) current.remove(packageName) else current[packageName] = updated
+		ignoredAppSources.put(current)
+		_ignoredAppSourcesFlow.value = current
+	}
+
+	fun setExclusiveAppSource(packageName: String, sourceName: String?) {
+		if (packageName.isBlank()) return
+		val current = exclusiveAppSources.get().toMutableMap()
+		val cleanSource = sourceName?.trim().orEmpty()
+		if (cleanSource.isEmpty()) {
+			current.remove(packageName)
+		} else {
+			current[packageName] = cleanSource
+			removeIgnoredAppSource(packageName, cleanSource)
+		}
+		exclusiveAppSources.put(current)
+		_exclusiveAppSourcesFlow.value = current
+	}
+
+	fun clearAppSourceRules(packageName: String) {
+		setExclusiveAppSource(packageName, null)
+		setIgnoredAppSources(packageName, emptyList())
+	}
+
+	fun clearAllAppSourceRules() {
+		ignoredAppSources.put(emptyMap())
+		_ignoredAppSourcesFlow.value = emptyMap()
+		exclusiveAppSources.put(emptyMap())
+		_exclusiveAppSourcesFlow.value = emptyMap()
 	}
 
 	fun setFourPdaTopicBindings(bindings: Map<String, FourPdaTopicBinding>) {

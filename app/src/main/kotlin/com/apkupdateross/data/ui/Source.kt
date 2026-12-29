@@ -42,6 +42,38 @@ val defaultSourcePriorityOrder: List<String> = listOf(
     HuaweiSource.name
 )
 
+val allBuiltInSources: List<Source> = listOf(
+    PlaySource,
+    SamsungGalaxyStoreSource,
+    GitHubSource,
+    CodebergSource,
+    GitLabSource,
+    ApkMirrorSource,
+    FdroidSource,
+    IzzySource,
+    RuStoreSource,
+    FourPdaSource,
+    ApkPureSource,
+    Apk20Source,
+    UptodownSource,
+    AptoideSource,
+    HuaweiSource
+)
+
+fun isAppSourceAllowed(
+    packageName: String,
+    sourceName: String,
+    ignoredAppSources: Map<String, List<String>>,
+    exclusiveAppSources: Map<String, String>
+): Boolean {
+    val exclusive = exclusiveAppSources[packageName]?.trim().orEmpty()
+    if (exclusive.isNotEmpty()) {
+        return sourceName.equals(exclusive, ignoreCase = true)
+    }
+    val ignored = ignoredAppSources[packageName].orEmpty()
+    return ignored.none { it.equals(sourceName, ignoreCase = true) }
+}
+
 fun Source.priority(filterRuStore: Boolean = false, customOrder: List<String> = emptyList()): Int {
     if (customOrder.isNotEmpty()) {
         val index = customOrder.indexOf(name)

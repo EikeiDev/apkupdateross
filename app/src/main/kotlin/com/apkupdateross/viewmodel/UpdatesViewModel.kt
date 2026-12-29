@@ -11,6 +11,7 @@ import com.apkupdateross.data.ui.GroupedAppUpdate
 import com.apkupdateross.data.ui.InstallFailureReason
 import com.apkupdateross.data.ui.Link
 import com.apkupdateross.data.ui.Source
+import com.apkupdateross.data.ui.isAppSourceAllowed
 import com.apkupdateross.data.ui.toAppUpdate
 import com.apkupdateross.data.ui.toCachedEntry
 import com.apkupdateross.data.ui.preferredUpdateComparator
@@ -107,17 +108,24 @@ class UpdatesViewModel(
 	private val excludedFourPdaAppsFlow = prefs.fourPdaTopicBindingsFlow
 		.map { bindings -> bindings.values.filter { it.excluded }.map { it.packageName }.toSet() }
 
+	private val appSourceRulesFlow = combine(
+		prefs.ignoredAppSourcesFlow,
+		prefs.exclusiveAppSourcesFlow
+	) { ignored, exclusive -> ignored to exclusive }
+
 	val availableSources: StateFlow<List<Source>> = combine(
 		_updates,
 		prefs.ignoredVersionsFlow,
 		prefs.ignoredAppsFlow,
-		excludedFourPdaAppsFlow
-	) { all, ignoredIds, ignoredApps, excludedFourPda ->
+		excludedFourPdaAppsFlow,
+		appSourceRulesFlow
+	) { all, ignoredIds, ignoredApps, excludedFourPda, (ignoredAppSources, exclusiveAppSources) ->
 		val ignoredAppSet = ignoredApps.toSet()
 		all.filter {
 			!ignoredIds.contains(it.id) &&
 				it.packageName !in ignoredAppSet &&
-				!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+				!(it.source == FourPdaSource && it.packageName in excludedFourPda) &&
+				isAppSourceAllowed(it.packageName, it.source.name, ignoredAppSources, exclusiveAppSources)
 		}
 			.map { it.source }
 			.distinctBy { it.name }
@@ -134,7 +142,8 @@ class UpdatesViewModel(
 		_selectedSourceFilter,
 		_sortMode,
 		prefs.ignoredAppsFlow,
-		excludedFourPdaAppsFlow
+		excludedFourPdaAppsFlow,
+		appSourceRulesFlow
 	) { values ->
 		@Suppress("UNCHECKED_CAST")
 		val all = values[0] as List<AppUpdate>
@@ -152,13 +161,17 @@ class UpdatesViewModel(
 		val ignoredApps = (values[8] as List<String>).toSet()
 		@Suppress("UNCHECKED_CAST")
 		val excludedFourPda = values[9] as Set<String>
+		@Suppress("UNCHECKED_CAST")
+		val sourceRules = values[10] as Pair<Map<String, List<String>>, Map<String, String>>
+		val (ignoredAppSources, exclusiveAppSources) = sourceRules
 
 		if (loading && all.isEmpty()) return@combine UpdatesUiState.Loading
 
 		val filtered = all.filter {
 			!ignoredIds.contains(it.id) &&
 				it.packageName !in ignoredApps &&
-				!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+				!(it.source == FourPdaSource && it.packageName in excludedFourPda) &&
+				isAppSourceAllowed(it.packageName, it.source.name, ignoredAppSources, exclusiveAppSources)
 		}
 		val grouped = groupUpdates(filtered, priorityOrder, pinnedSources, sourceFilter, sort, ignoredApps)
 		
@@ -185,13 +198,15 @@ class UpdatesViewModel(
 			_updates,
 			prefs.ignoredVersionsFlow,
 			prefs.ignoredAppsFlow,
-			excludedFourPdaAppsFlow
-		) { updates, ignoredIds, ignoredApps, excludedFourPda ->
+			excludedFourPdaAppsFlow,
+			appSourceRulesFlow
+		) { updates, ignoredIds, ignoredApps, excludedFourPda, (ignoredAppSources, exclusiveAppSources) ->
 			val ignoredAppSet = ignoredApps.toSet()
 			val filtered = updates.filter {
 				!ignoredIds.contains(it.id) &&
 					it.packageName !in ignoredAppSet &&
-					!(it.source == FourPdaSource && it.packageName in excludedFourPda)
+					!(it.source == FourPdaSource && it.packageName in excludedFourPda) &&
+					isAppSourceAllowed(it.packageName, it.source.name, ignoredAppSources, exclusiveAppSources)
 			}
 			val count = groupUpdates(filtered, ignoredApps = ignoredAppSet).size
 			badger.changeUpdatesBadge(if (count > 0) count.toString() else "")
@@ -442,6 +457,49 @@ class UpdatesViewModel(
 		if (ignored.remove(packageName)) {
 			prefs.setIgnoredApps(ignored.distinct())
 		}
+	}
+
+	fun ignoreAppSource(app: AppUpdate) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+		if (app.packageName.isBlank() || app.source.name.isBlank()) return@launchWithMutex
+		val previousExclusive = prefs.exclusiveAppSources.get()[app.packageName]
+		prefs.addIgnoredAppSource(app.packageName, app.source.name)
+		val displayName = app.name.ifBlank { app.packageName }
+		snackBar.snackBar(
+			viewModelScope,
+			com.apkupdateross.data.snack.ActionSnack(
+				message = stringer.get(R.string.ignored_app_source_toast, app.source.name, displayName),
+				actionLabel = stringer.get(R.string.undo),
+				action = {
+					viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+						prefs.removeIgnoredAppSource(app.packageName, app.source.name)
+						if (previousExclusive != null) {
+							prefs.setExclusiveAppSource(app.packageName, previousExclusive)
+						}
+					}
+				}
+			)
+		)
+	}
+
+	fun allowOnlyAppSource(app: AppUpdate) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+		if (app.packageName.isBlank() || app.source.name.isBlank()) return@launchWithMutex
+		val previousExclusive = prefs.exclusiveAppSources.get()[app.packageName]
+		val previousIgnored = prefs.ignoredAppSources.get()[app.packageName].orEmpty()
+		prefs.setExclusiveAppSource(app.packageName, app.source.name)
+		val displayName = app.name.ifBlank { app.packageName }
+		snackBar.snackBar(
+			viewModelScope,
+			com.apkupdateross.data.snack.ActionSnack(
+				message = stringer.get(R.string.only_app_source_toast, displayName, app.source.name),
+				actionLabel = stringer.get(R.string.undo),
+				action = {
+					viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
+						prefs.setExclusiveAppSource(app.packageName, previousExclusive)
+						prefs.setIgnoredAppSources(app.packageName, previousIgnored)
+					}
+				}
+			)
+		)
 	}
 
 	fun installAllCount(groups: List<GroupedAppUpdate>): Int =

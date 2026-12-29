@@ -164,7 +164,10 @@ fun InstalledItem(
     onCheckUpdate: ((String) -> Unit)? = null,
     onBackupApk: ((AppInstalled) -> Unit)? = null,
     fourPdaBinding: FourPdaTopicBinding? = null,
-    onBindFourPda: ((AppInstalled) -> Unit)? = null
+    onBindFourPda: ((AppInstalled) -> Unit)? = null,
+    exclusiveSource: String? = null,
+    ignoredSourcesCount: Int = 0,
+    onConfigureSources: ((AppInstalled) -> Unit)? = null
 ) {
     var expanded by rememberSaveable(app.packageName, defaultExpanded) { mutableStateOf(defaultExpanded) }
     val context = LocalContext.current
@@ -311,6 +314,22 @@ fun InstalledItem(
                                 )
                             }
 
+                            if (onConfigureSources != null) {
+                                val hasRule = !exclusiveSource.isNullOrBlank() || ignoredSourcesCount > 0
+                                ActionPillButton(
+                                    label = when {
+                                        !exclusiveSource.isNullOrBlank() ->
+                                            stringResource(R.string.card_action_only_source, exclusiveSource)
+                                        ignoredSourcesCount > 0 ->
+                                            stringResource(R.string.card_action_sources_filtered, ignoredSourcesCount)
+                                        else -> stringResource(R.string.card_action_sources)
+                                    },
+                                    iconRes = R.drawable.ic_appstore,
+                                    highlighted = hasRule,
+                                    onClick = { onConfigureSources(app) }
+                                )
+                            }
+
                             ActionPillButton(
                                 label = stringResource(R.string.open),
                                 iconRes = R.drawable.ic_open_in_new,
@@ -359,6 +378,8 @@ fun UpdateItem(
     pinnedSourceName: String? = null,
     onTogglePinSource: ((AppUpdate) -> Unit)? = null,
     onIgnoreApp: ((AppUpdate) -> Unit)? = null,
+    onIgnoreAppSource: ((AppUpdate) -> Unit)? = null,
+    onAllowOnlyAppSource: ((AppUpdate) -> Unit)? = null,
     defaultExpanded: Boolean = false,
     showWhatsNewCollapsed: Boolean = false
 ) = AppUpdateCard(
@@ -373,6 +394,8 @@ fun UpdateItem(
     pinnedSourceName = pinnedSourceName,
     onTogglePinSource = onTogglePinSource,
     onIgnoreApp = onIgnoreApp,
+    onIgnoreAppSource = onIgnoreAppSource,
+    onAllowOnlyAppSource = onAllowOnlyAppSource,
     defaultExpanded = defaultExpanded,
     showWhatsNewCollapsed = showWhatsNewCollapsed
 )
@@ -414,6 +437,8 @@ private fun AppUpdateCard(
     pinnedSourceName: String? = null,
     onTogglePinSource: ((AppUpdate) -> Unit)? = null,
     onIgnoreApp: ((AppUpdate) -> Unit)? = null,
+    onIgnoreAppSource: ((AppUpdate) -> Unit)? = null,
+    onAllowOnlyAppSource: ((AppUpdate) -> Unit)? = null,
     defaultExpanded: Boolean = false,
     showWhatsNewCollapsed: Boolean = false
 ) {
@@ -667,6 +692,24 @@ private fun AppUpdateCard(
                                                     onIgnoreVersion(app.id)
                                                 }
                                             )
+                                            if (onIgnoreAppSource != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.hide_updates_from_source, app.source.name)) },
+                                                    onClick = {
+                                                        showHideMenu = false
+                                                        onIgnoreAppSource(app)
+                                                    }
+                                                )
+                                            }
+                                            if (onAllowOnlyAppSource != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.allow_only_source_updates, app.source.name)) },
+                                                    onClick = {
+                                                        showHideMenu = false
+                                                        onAllowOnlyAppSource(app)
+                                                    }
+                                                )
+                                            }
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.hide_all_app_updates)) },
                                                 onClick = {
@@ -1176,7 +1219,9 @@ fun GridItem(
     onUpdateIgnore: ((Int) -> Unit)? = null,
     onUpdateOpenPage: ((AppUpdate) -> Unit)? = null,
     onUpdateClick: ((AppUpdate) -> Unit)? = null,
-    onIgnoreApp: (() -> Unit)? = null
+    onIgnoreApp: (() -> Unit)? = null,
+    onIgnoreAppSource: ((AppUpdate) -> Unit)? = null,
+    onAllowOnlyAppSource: ((AppUpdate) -> Unit)? = null
 ) {
     val updateIdsKey = remember(updates) { updates.map { it.id } }
     var selectedUpdateId by remember(packageName, updateIdsKey) { mutableStateOf(updates.firstOrNull()?.id) }
@@ -1342,6 +1387,24 @@ fun GridItem(
                                     currentOnIgnore()
                                 }
                             )
+                            if (selectedUpdate != null && onIgnoreAppSource != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.hide_updates_from_source, selectedUpdate.source.name)) },
+                                    onClick = {
+                                        showHideMenu = false
+                                        onIgnoreAppSource(selectedUpdate)
+                                    }
+                                )
+                            }
+                            if (selectedUpdate != null && onAllowOnlyAppSource != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.allow_only_source_updates, selectedUpdate.source.name)) },
+                                    onClick = {
+                                        showHideMenu = false
+                                        onAllowOnlyAppSource(selectedUpdate)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.hide_all_app_updates)) },
                                 onClick = {

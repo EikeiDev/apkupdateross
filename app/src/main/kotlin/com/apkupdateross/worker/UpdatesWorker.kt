@@ -14,6 +14,7 @@ import com.apkupdateross.data.ui.AppUpdate
 import com.apkupdateross.data.ui.FourPdaSource
 import com.apkupdateross.data.ui.HistoryEventType
 import com.apkupdateross.data.ui.InstallHistoryEntry
+import com.apkupdateross.data.ui.isAppSourceAllowed
 import com.apkupdateross.data.ui.updateComparator
 import com.apkupdateross.prefs.Prefs
 import com.apkupdateross.repository.UpdatesRepository
@@ -86,9 +87,16 @@ class UpdatesWorker(
         return try {
             val rawUpdates = updatesRepository.updates().lastOrNull() ?: emptyList()
             val ignoredIds = prefs.ignoredVersions.get()
+            val ignoredApps = prefs.ignoredApps.get().toSet()
+            val ignoredAppSources = prefs.ignoredAppSources.get()
+            val exclusiveAppSources = prefs.exclusiveAppSources.get()
             val priorityOrder = prefs.sourcePriorityOrder.get()
             val pinnedSources = prefs.pinnedAppSources.get()
-            val filteredUpdates = rawUpdates.filter { !ignoredIds.contains(it.id) }
+            val filteredUpdates = rawUpdates.filter {
+                !ignoredIds.contains(it.id) &&
+                    it.packageName !in ignoredApps &&
+                    isAppSourceAllowed(it.packageName, it.source.name, ignoredAppSources, exclusiveAppSources)
+            }
             val updates = filteredUpdates
                 .groupBy { it.packageName }
                 .mapNotNull { (packageName, candidates) ->

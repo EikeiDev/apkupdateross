@@ -140,6 +140,8 @@ class SettingsViewModel(
     private val _fdroidRepos = MutableStateFlow(prefs.fdroidRepos.get())
     val fdroidRepos = _fdroidRepos.asStateFlow()
     val ignoredUpdateInfos = prefs.ignoredUpdateInfosFlow
+	val ignoredAppSources = prefs.ignoredAppSourcesFlow
+	val exclusiveAppSources = prefs.exclusiveAppSourcesFlow
 	val installHistory = prefs.installHistoryFlow
 	val sourcePriorityOrder = prefs.sourcePriorityOrderFlow
 	val pinnedAppSources = prefs.pinnedAppSourcesFlow
@@ -589,6 +591,11 @@ class SettingsViewModel(
 
 	fun clearAllIgnoredUpdates() {
 		prefs.setIgnoredVersions(emptyList(), emptyList())
+		prefs.clearAllAppSourceRules()
+	}
+
+	fun clearAppSourceRules(packageName: String) {
+		prefs.clearAppSourceRules(packageName)
 	}
 
 	fun clearInstallHistory() {

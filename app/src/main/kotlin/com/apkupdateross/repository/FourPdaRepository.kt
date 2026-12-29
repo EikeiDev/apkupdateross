@@ -22,6 +22,7 @@ import com.apkupdateross.data.fourpda.FourPdaMatchResultItem
 import com.apkupdateross.data.fourpda.FourPdaPostResponse
 import com.apkupdateross.data.fourpda.FourPdaSearchResponse
 import com.apkupdateross.data.fourpda.FourPdaTopicBinding
+import com.apkupdateross.data.fourpda.FourPdaUpdateAppItem
 import com.apkupdateross.data.fourpda.FourPdaUpdatesRequest
 import com.apkupdateross.data.fourpda.FourPdaUpdatesResponse
 import com.apkupdateross.data.ui.AppInstalled
@@ -110,7 +111,7 @@ class FourPdaRepository(
         val loggedIn = session.isLoggedIn()
 
         val bulkMatches: Map<String, List<FourPdaCrawlerTopic>> = withContext(Dispatchers.IO) {
-            fetchBulkUpdates(baseUrl, eligibleApps.map { it.packageName })
+            fetchBulkUpdates(baseUrl, eligibleApps)
         }
 
         // Fetch any manually bound topics that weren't already present in bulkMatches
@@ -173,21 +174,14 @@ class FourPdaRepository(
                 .distinct()
                 .size > 1
             val scopedAttachments = if (fileFilter.isBlank() && isMultiPackageTopic) {
-                val verifiedForPkg = topic.attachments.filter {
-                    it.packageName.equals(app.packageName, ignoreCase = true)
-                }
-                if (verifiedForPkg.isNotEmpty()) {
-                    verifiedForPkg
-                } else {
-                    filterAttachmentsForPackageInMultiAppTopic(
-                        attachments = topic.attachments,
-                        targetPackageName = app.packageName,
-                        targetAppName = app.name,
-                        topicPackageNames = topic.packageNames,
-                        topicTitle = topic.title,
-                        knownAppNamesByPackage = appNamesByPackage
-                    )
-                }
+                scopeMultiPackageTopicAttachments(
+                    attachments = topic.attachments,
+                    targetPackageName = app.packageName,
+                    targetAppName = app.name,
+                    topicPackageNames = topic.packageNames,
+                    topicTitle = topic.title,
+                    knownAppNamesByPackage = appNamesByPackage
+                )
             } else {
                 topic.attachments
             }
@@ -472,7 +466,7 @@ class FourPdaRepository(
 
         // Phase 1: check all non-excluded package names against crawler DB in bulk (0 4PDA requests)
         val dbMatches = if (nonExcludedApps.isNotEmpty()) {
-            fetchBulkUpdates(DEFAULT_SERVER_URL, nonExcludedApps.map { it.packageName })
+            fetchBulkUpdates(DEFAULT_SERVER_URL, nonExcludedApps)
         } else {
             emptyMap()
         }
@@ -745,10 +739,22 @@ class FourPdaRepository(
             }
         }
 
-    private fun fetchBulkUpdates(baseUrl: String, packages: List<String>): Map<String, List<FourPdaCrawlerTopic>> {
+    private fun fetchBulkUpdates(baseUrl: String, apps: List<AppInstalled>): Map<String, List<FourPdaCrawlerTopic>> {
         val result = LinkedHashMap<String, List<FourPdaCrawlerTopic>>()
-        packages.distinct().chunked(400).forEach { chunk ->
-            val payload = gson.toJson(FourPdaUpdatesRequest(packages = chunk))
+        apps.distinctBy { it.packageName.lowercase(Locale.ROOT) }.chunked(400).forEach { chunk ->
+            val payload = gson.toJson(
+                FourPdaUpdatesRequest(
+                    packages = chunk.map { it.packageName },
+                    apps = chunk.map {
+                        FourPdaUpdateAppItem(
+                            packageName = it.packageName,
+                            appName = it.name,
+                            version = it.version,
+                            versionCode = it.versionCode
+                        )
+                    }
+                )
+            )
             val request = Request.Builder()
                 .url("$baseUrl/api/v1/updates")
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -1100,6 +1106,37 @@ private val MULTI_APP_STOP_WORDS = setOf(
 private val WORD_SPLIT_REGEX = Regex("""[^\p{L}0-9]+""")
 
 /**
+ * Combines crowdsourced package-verified attachments with heuristic filtering for newer unverified
+ * uploads in multi-package 4PDA topics, so an older verified upload never hides newer versions.
+ */
+internal fun scopeMultiPackageTopicAttachments(
+    attachments: List<FourPdaCrawlerAttachment>,
+    targetPackageName: String,
+    targetAppName: String,
+    topicPackageNames: List<String>,
+    topicTitle: String = "",
+    knownAppNamesByPackage: Map<String, String> = emptyMap()
+): List<FourPdaCrawlerAttachment> {
+    if (attachments.isEmpty()) return emptyList()
+    val verifiedForPkg = attachments.filter {
+        it.packageName.equals(targetPackageName, ignoreCase = true)
+    }
+    val unverified = attachments.filter { it.packageName.isBlank() }
+    val matchedUnverified = filterAttachmentsForPackageInMultiAppTopic(
+        attachments = unverified,
+        targetPackageName = targetPackageName,
+        targetAppName = targetAppName,
+        topicPackageNames = topicPackageNames,
+        topicTitle = topicTitle,
+        knownAppNamesByPackage = knownAppNamesByPackage
+    )
+    val allowedKeys = (verifiedForPkg + matchedUnverified)
+        .map { it.attachId to it.downloadUrl }
+        .toSet()
+    return attachments.filter { (it.attachId to it.downloadUrl) in allowedKeys }
+}
+
+/**
  * Splits attachments belonging to a shared multi-package 4PDA topic (e.g. AppGallery + HMS Core
  * in one thread) so each installed app only sees and compares its own APK uploads.
  */
@@ -1126,8 +1163,13 @@ internal fun filterAttachmentsForPackageInMultiAppTopic(
     val otherUniquePkgTokens = otherPkgSegmentsAll - targetPkgSegments
 
     val targetNamePhrase = normalizeAppLabel(targetAppName)
-    val targetNameCompact = targetNamePhrase.replace(" ", "")
     val targetNameWords = targetNamePhrase.split(' ').filter { it.length >= 3 && it !in MULTI_APP_STOP_WORDS }
+    val primaryTitle = normalizeAppLabel(topicTitle.substringBefore('(').substringBefore('['))
+    val isPrimaryTopicApp = primaryTitle.length >= 3 && targetNamePhrase.length >= 3 && (
+        primaryTitle == targetNamePhrase ||
+            primaryTitle.contains(targetNamePhrase) ||
+            targetNamePhrase.contains(primaryTitle)
+    )
 
     val otherNamePhrases = buildList {
         otherPkgs.forEach { otherPkg ->
@@ -1135,12 +1177,7 @@ internal fun filterAttachmentsForPackageInMultiAppTopic(
         }
         // If topicTitle names a different primary app (e.g. "AppGallery (Huawei)" while target is "HMS Core"),
         // include its main title before parentheses as a foreign hint.
-        val primaryTitle = normalizeAppLabel(topicTitle.substringBefore('(').substringBefore('['))
-        if (primaryTitle.length >= 3 &&
-            primaryTitle != targetNamePhrase &&
-            !primaryTitle.contains(targetNamePhrase) &&
-            !targetNamePhrase.contains(primaryTitle)
-        ) {
+        if (primaryTitle.length >= 3 && !isPrimaryTopicApp) {
             add(primaryTitle)
         }
     }.filter { it.length >= 3 && it != targetNamePhrase }.distinct()
@@ -1176,6 +1213,7 @@ internal fun filterAttachmentsForPackageInMultiAppTopic(
     }
 
     val matchedTarget = mutableListOf<FourPdaCrawlerAttachment>()
+    val neutralAttachments = mutableListOf<FourPdaCrawlerAttachment>()
     var anyForeign = false
 
     for (att in attachments) {
@@ -1206,11 +1244,19 @@ internal fun filterAttachmentsForPackageInMultiAppTopic(
             isTarget && !isForeign -> matchedTarget.add(att)
             isForeign && !isTarget -> anyForeign = true
             isTarget -> matchedTarget.add(att)
+            else -> neutralAttachments.add(att)
         }
     }
 
+    if (matchedTarget.isNotEmpty()) {
+        if (isPrimaryTopicApp && neutralAttachments.isNotEmpty()) {
+            val allowedKeys = (matchedTarget + neutralAttachments).map { it.attachId to it.downloadUrl }.toSet()
+            return attachments.filter { (it.attachId to it.downloadUrl) in allowedKeys }
+        }
+        return matchedTarget
+    }
+
     return when {
-        matchedTarget.isNotEmpty() -> matchedTarget
         anyForeign -> emptyList()
         else -> attachments
     }

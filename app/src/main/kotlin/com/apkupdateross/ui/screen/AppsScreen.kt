@@ -3,26 +3,35 @@ package com.apkupdateross.ui.screen
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import com.apkupdateross.ui.component.TvAwareIconButton as IconButton
 import com.apkupdateross.ui.component.TvAwareTextButton as TextButton
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +62,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.apkupdateross.R
 import com.apkupdateross.data.fourpda.FourPdaTopicBinding
 import com.apkupdateross.data.ui.AppInstalled
 import com.apkupdateross.data.ui.AppsUiState
+import com.apkupdateross.data.ui.Source
 import com.apkupdateross.ui.component.AppScreen
 import com.apkupdateross.ui.component.AppTopBar
 import com.apkupdateross.ui.component.DefaultErrorScreen
@@ -69,6 +81,7 @@ import com.apkupdateross.ui.component.GridItem
 import com.apkupdateross.ui.component.InstalledGrid
 import com.apkupdateross.ui.component.InstalledItem
 import com.apkupdateross.ui.component.LoadingGrid
+import com.apkupdateross.ui.component.SourceIcon
 import com.apkupdateross.ui.component.SwipeToIgnoreBox
 import com.apkupdateross.ui.theme.ApkTheme
 import com.apkupdateross.viewmodel.AppsSortMode
@@ -94,10 +107,13 @@ fun AppsScreen(
 	val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
 	val fourPdaBindings by viewModel.fourPdaTopicBindings.collectAsStateWithLifecycle()
 	val fourPdaEnabled by viewModel.use4pda.collectAsStateWithLifecycle()
+	val ignoredAppSources by viewModel.ignoredAppSources.collectAsStateWithLifecycle()
+	val exclusiveAppSources by viewModel.exclusiveAppSources.collectAsStateWithLifecycle()
 	val bindAllProgress by viewModel.bindAllProgress.collectAsStateWithLifecycle()
 	val context = LocalContext.current
 	var pendingBackupApp by remember { mutableStateOf<AppInstalled?>(null) }
 	var bindingTargetApp by remember { mutableStateOf<AppInstalled?>(null) }
+	var sourceFilterTargetApp by remember { mutableStateOf<AppInstalled?>(null) }
 	val requestStoragePermission = rememberStoragePermissionAction {
 		pendingBackupApp?.let { viewModel.backupApk(it) }
 		pendingBackupApp = null
@@ -189,7 +205,10 @@ fun AppsScreen(
 									fourPdaBinding = appBinding,
 									onBindFourPda = if (fourPdaEnabled) {
 										{ bindingTargetApp = it }
-									} else null
+									} else null,
+									exclusiveSource = exclusiveAppSources[app.packageName],
+									ignoredSourcesCount = ignoredAppSources[app.packageName].orEmpty().size,
+									onConfigureSources = { sourceFilterTargetApp = it }
 								)
 							}
 						}
@@ -197,6 +216,24 @@ fun AppsScreen(
 				}
 			}
 		}
+	}
+
+	sourceFilterTargetApp?.let { targetApp ->
+		AppSourceFilterDialog(
+			app = targetApp,
+			allSources = remember { viewModel.getAvailableAppSources() },
+			initialExclusiveSource = exclusiveAppSources[targetApp.packageName],
+			initialIgnoredSources = ignoredAppSources[targetApp.packageName].orEmpty(),
+			onDismiss = { sourceFilterTargetApp = null },
+			onSave = { exclusive, ignored ->
+				viewModel.saveAppSourceRules(targetApp.packageName, exclusive, ignored)
+				sourceFilterTargetApp = null
+			},
+			onReset = {
+				viewModel.clearAppSourceRules(targetApp.packageName)
+				sourceFilterTargetApp = null
+			}
+		)
 	}
 
 	if (fourPdaEnabled) {
@@ -493,4 +530,155 @@ fun AppsTopBar(
 			}
 		}
 	}
+}
+
+@Composable
+private fun AppSourceFilterDialog(
+	app: AppInstalled,
+	allSources: List<Source>,
+	initialExclusiveSource: String?,
+	initialIgnoredSources: List<String>,
+	onDismiss: () -> Unit,
+	onSave: (exclusiveSource: String?, ignoredSources: List<String>) -> Unit,
+	onReset: () -> Unit
+) {
+	var exclusiveSource by remember(app.packageName) { mutableStateOf(initialExclusiveSource) }
+	var ignoredSet by remember(app.packageName) { mutableStateOf(initialIgnoredSources.toSet()) }
+	val hasChangesOrRules = !exclusiveSource.isNullOrBlank() || ignoredSet.isNotEmpty()
+
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		title = {
+			Column {
+				Text(stringResource(R.string.app_sources_dialog_title))
+				Text(
+					text = app.name.ifBlank { app.packageName },
+					style = MaterialTheme.typography.bodySmall,
+					color = ApkTheme.colors.textSecondary,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis
+				)
+			}
+		},
+		text = {
+			Column(
+				modifier = Modifier.fillMaxWidth(),
+				verticalArrangement = Arrangement.spacedBy(8.dp)
+			) {
+				Text(
+					text = if (!exclusiveSource.isNullOrBlank()) {
+						stringResource(R.string.app_sources_only_active, exclusiveSource!!)
+					} else {
+						stringResource(R.string.app_sources_dialog_desc)
+					},
+					style = MaterialTheme.typography.bodySmall,
+					color = if (!exclusiveSource.isNullOrBlank()) ApkTheme.colors.accent else ApkTheme.colors.textSecondary
+				)
+				LazyColumn(
+					modifier = Modifier
+						.fillMaxWidth()
+						.heightIn(max = 360.dp)
+				) {
+					items(allSources, key = { it.name }) { source ->
+						val isExclusive = exclusiveSource?.equals(source.name, ignoreCase = true) == true
+						val isEnabled = if (!exclusiveSource.isNullOrBlank()) {
+							isExclusive
+						} else {
+							ignoredSet.none { it.equals(source.name, ignoreCase = true) }
+						}
+						Row(
+							modifier = Modifier
+								.fillMaxWidth()
+								.clickable {
+									if (!exclusiveSource.isNullOrBlank()) {
+										// Switch from exclusive mode into custom checklist
+										val nextIgnored = allSources
+											.map { it.name }
+											.filterNot { it.equals(exclusiveSource, ignoreCase = true) }
+											.toMutableSet()
+										if (isExclusive) {
+											nextIgnored.add(source.name)
+										} else {
+											nextIgnored.removeAll { it.equals(source.name, ignoreCase = true) }
+										}
+										exclusiveSource = null
+										ignoredSet = nextIgnored
+									} else {
+										ignoredSet = if (isEnabled) {
+											ignoredSet + source.name
+										} else {
+											ignoredSet.filterNot { it.equals(source.name, ignoreCase = true) }.toSet()
+										}
+									}
+								}
+								.padding(vertical = 4.dp),
+							verticalAlignment = Alignment.CenterVertically
+						) {
+							Checkbox(
+								checked = isEnabled,
+								onCheckedChange = null
+							)
+							Spacer(Modifier.width(6.dp))
+							SourceIcon(source = source, modifier = Modifier.size(20.dp))
+							Spacer(Modifier.width(8.dp))
+							Text(
+								text = source.name,
+								style = MaterialTheme.typography.bodyMedium,
+								color = if (isEnabled) ApkTheme.colors.textPrimary else ApkTheme.colors.textTertiary,
+								modifier = Modifier.weight(1f),
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis
+							)
+							Surface(
+								shape = ApkTheme.shapes.xs,
+								color = if (isExclusive) ApkTheme.colors.accent.copy(alpha = 0.2f) else ApkTheme.colors.surfaceSecondary,
+								border = BorderStroke(
+									1.dp,
+									if (isExclusive) ApkTheme.colors.accent else ApkTheme.colors.divider
+								),
+								modifier = Modifier.clickable {
+									if (isExclusive) {
+										exclusiveSource = null
+										ignoredSet = emptySet()
+									} else {
+										exclusiveSource = source.name
+										ignoredSet = emptySet()
+									}
+								}
+							) {
+								Text(
+									text = stringResource(R.string.app_sources_only_button),
+									style = MaterialTheme.typography.labelSmall,
+									fontWeight = if (isExclusive) FontWeight.SemiBold else FontWeight.Normal,
+									color = if (isExclusive) ApkTheme.colors.accent else ApkTheme.colors.textSecondary,
+									modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+								)
+							}
+						}
+						HorizontalDivider(color = ApkTheme.colors.divider.copy(alpha = 0.5f))
+					}
+				}
+			}
+		},
+		confirmButton = {
+			Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				if (hasChangesOrRules) {
+					TextButton(onClick = onReset) {
+						Text(
+							text = stringResource(R.string.app_sources_reset),
+							color = ApkTheme.colors.error
+						)
+					}
+				}
+				TextButton(onClick = { onSave(exclusiveSource, ignoredSet.toList()) }) {
+					Text(stringResource(R.string.settings_custom_repo_save))
+				}
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) {
+				Text(stringResource(R.string.settings_custom_repo_cancel))
+			}
+		}
+	)
 }

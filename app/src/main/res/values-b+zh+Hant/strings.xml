@@ -443,4 +443,18 @@
     <string name="fourpda_topic_excluded_hint">此應用程式已標記為沒有對應的 4PDA 討論串，檢查 4PDA 更新時會跳過。你可以選擇下方的討論串進行關聯，或點按「刪除」重設。</string>
     <string name="fourpda_topic_excluded">檢查 4PDA 時已跳過 %1$s</string>
     <string name="card_action_4pda_excluded">4PDA：無討論串</string>
+    <string name="hide_updates_from_source">隱藏來自 %1$s 的更新</string>
+    <string name="allow_only_source_updates">僅從 %1$s 更新</string>
+    <string name="ignored_app_source_toast">已為 %2$s 隱藏來自 %1$s 的更新</string>
+    <string name="only_app_source_toast">%1$s 將僅從 %2$s 更新</string>
+    <string name="card_action_sources">來源</string>
+    <string name="card_action_only_source">僅 %1$s</string>
+    <string name="card_action_sources_filtered">來源 (-%1$d)</string>
+    <string name="app_sources_dialog_title">更新來源</string>
+    <string name="app_sources_dialog_desc">取消勾選以隱藏此應用程式的對應來源，或點擊「僅此」只保留單一來源。</string>
+    <string name="app_sources_only_active">僅來自 %1$s（其餘來源已隱藏）</string>
+    <string name="app_sources_only_button">僅此</string>
+    <string name="app_sources_reset">重設</string>
+    <string name="ignored_sources_section">來源過濾</string>
+    <string name="ignored_sources_summary">已隱藏：%1$s</string>
 </resources>

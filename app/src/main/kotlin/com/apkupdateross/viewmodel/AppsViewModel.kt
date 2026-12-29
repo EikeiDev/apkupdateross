@@ -13,6 +13,8 @@ import com.apkupdateross.data.snack.ActionSnack
 import com.apkupdateross.data.snack.TextSnack
 import com.apkupdateross.data.ui.AppInstalled
 import com.apkupdateross.data.ui.AppsUiState
+import com.apkupdateross.data.ui.Source
+import com.apkupdateross.data.ui.allBuiltInSources
 import com.apkupdateross.prefs.Prefs
 import com.apkupdateross.repository.AppsRepository
 import com.apkupdateross.repository.FourPdaRepository
@@ -65,6 +67,8 @@ class AppsViewModel(
 	val swipeIgnoreDirection = prefs.swipeIgnoreDirectionFlow
 	val fourPdaTopicBindings = prefs.fourPdaTopicBindingsFlow
 	val use4pda = prefs.use4pdaFlow
+	val ignoredAppSources = prefs.ignoredAppSourcesFlow
+	val exclusiveAppSources = prefs.exclusiveAppSourcesFlow
 	private val _bindAllProgress = MutableStateFlow<FourPdaBindAllProgress?>(null)
 	val bindAllProgress: StateFlow<FourPdaBindAllProgress?> = _bindAllProgress.asStateFlow()
 	private var bindAllJob: Job? = null
@@ -86,6 +90,24 @@ class AppsViewModel(
 	}
 
 	fun isFourPdaEnabled(): Boolean = prefs.use4pdaFlow.value
+
+	fun getAvailableAppSources(): List<Source> {
+		val customFdroid = prefs.fdroidRepos.get()
+			.filter { it.isEnabled && !it.isDefault }
+			.map { Source(it.name, R.drawable.ic_fdroid) }
+		return (allBuiltInSources + customFdroid).distinctBy { it.name.lowercase() }
+	}
+
+	fun saveAppSourceRules(packageName: String, exclusiveSource: String?, ignoredSources: List<String>) {
+		if (packageName.isBlank()) return
+		prefs.setExclusiveAppSource(packageName, exclusiveSource)
+		prefs.setIgnoredAppSources(packageName, if (exclusiveSource.isNullOrBlank()) ignoredSources else emptyList())
+	}
+
+	fun clearAppSourceRules(packageName: String) {
+		if (packageName.isBlank()) return
+		prefs.clearAppSourceRules(packageName)
+	}
 
 	suspend fun detectFourPdaTopic(input: String): FourPdaCrawlerTopic? =
 		fourPdaRepository.detectTopic(input)

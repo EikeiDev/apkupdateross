@@ -472,12 +472,18 @@ fun IgnoredUpdatesDialog(
 	onDismiss: () -> Unit
 ) {
 	val ignoredInfos by viewModel.ignoredUpdateInfos.collectAsStateWithLifecycle()
+	val ignoredAppSources by viewModel.ignoredAppSources.collectAsStateWithLifecycle()
+	val exclusiveAppSources by viewModel.exclusiveAppSources.collectAsStateWithLifecycle()
+	val sourceRulePackages = remember(ignoredAppSources, exclusiveAppSources) {
+		(exclusiveAppSources.keys + ignoredAppSources.keys).sorted()
+	}
+	val isEmpty = ignoredInfos.isEmpty() && sourceRulePackages.isEmpty()
 
 	AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(stringResource(R.string.ignored_updates)) },
 		text = {
-			if (ignoredInfos.isEmpty()) {
+			if (isEmpty) {
 				Text(
 					text = stringResource(R.string.ignored_updates_empty),
 					modifier = Modifier.padding(vertical = 16.dp),
@@ -485,50 +491,113 @@ fun IgnoredUpdatesDialog(
 				)
 			} else {
 				LazyColumn(
-					modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)
+					modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
 				) {
-					items(ignoredInfos.distinctBy { it.packageName }) { info ->
-						Row(
-							modifier = Modifier
-								.fillMaxWidth()
-								.padding(vertical = 8.dp),
-							verticalAlignment = Alignment.CenterVertically
-						) {
-							LoadingImageApp(
-								packageName = info.packageName,
-								modifier = Modifier.size(40.dp)
-							)
-							Spacer(modifier = Modifier.width(12.dp))
-							Column(modifier = Modifier.weight(1f)) {
-								val pm = LocalContext.current.packageManager
-								Text(
-									text = info.name.ifEmpty {
-										try {
-											pm.getApplicationInfo(info.packageName, 0).loadLabel(pm).toString()
-										} catch (e: Exception) {
-											info.packageName
-										}
-									},
-									style = MaterialTheme.typography.bodyLarge,
-									maxLines = if (ApkTheme.accessibility.isLargeText) 2 else 1,
-									overflow = TextOverflow.Ellipsis
-								)
-								Text(
-									text = info.packageName,
-									style = MaterialTheme.typography.bodyMedium,
-									color = ApkTheme.colors.textSecondary,
-									maxLines = if (ApkTheme.accessibility.isLargeText) 2 else 1,
-									overflow = TextOverflow.Ellipsis
-								)
-							}
-							IconButton(
-								onClick = { viewModel.removeIgnoredUpdateInfo(info.packageName) }
+					if (ignoredInfos.isNotEmpty()) {
+						items(ignoredInfos.distinctBy { it.packageName }, key = { "ver_${it.packageName}" }) { info ->
+							Row(
+								modifier = Modifier
+									.fillMaxWidth()
+									.padding(vertical = 8.dp),
+								verticalAlignment = Alignment.CenterVertically
 							) {
-								Icon(
-									imageVector = Icons.Default.Close,
-									contentDescription = stringResource(R.string.restore_update),
-									tint = ApkTheme.colors.textSecondary
+								LoadingImageApp(
+									packageName = info.packageName,
+									modifier = Modifier.size(40.dp)
 								)
+								Spacer(modifier = Modifier.width(12.dp))
+								Column(modifier = Modifier.weight(1f)) {
+									val pm = LocalContext.current.packageManager
+									Text(
+										text = info.name.ifEmpty {
+											try {
+												pm.getApplicationInfo(info.packageName, 0).loadLabel(pm).toString()
+											} catch (e: Exception) {
+												info.packageName
+											}
+										},
+										style = MaterialTheme.typography.bodyLarge,
+										maxLines = if (ApkTheme.accessibility.isLargeText) 2 else 1,
+										overflow = TextOverflow.Ellipsis
+									)
+									Text(
+										text = info.packageName,
+										style = MaterialTheme.typography.bodyMedium,
+										color = ApkTheme.colors.textSecondary,
+										maxLines = if (ApkTheme.accessibility.isLargeText) 2 else 1,
+										overflow = TextOverflow.Ellipsis
+									)
+								}
+								IconButton(
+									onClick = { viewModel.removeIgnoredUpdateInfo(info.packageName) }
+								) {
+									Icon(
+										imageVector = Icons.Default.Close,
+										contentDescription = stringResource(R.string.restore_update),
+										tint = ApkTheme.colors.textSecondary
+									)
+								}
+							}
+						}
+					}
+
+					if (sourceRulePackages.isNotEmpty()) {
+						item(key = "source_rules_header") {
+							Text(
+								text = stringResource(R.string.ignored_sources_section),
+								style = MaterialTheme.typography.titleSmall,
+								color = ApkTheme.colors.accent,
+								modifier = Modifier.padding(top = if (ignoredInfos.isNotEmpty()) 12.dp else 0.dp, bottom = 4.dp)
+							)
+						}
+						items(sourceRulePackages, key = { "src_$it" }) { pkg ->
+							val exclusive = exclusiveAppSources[pkg]
+							val hidden = ignoredAppSources[pkg].orEmpty()
+							val pm = LocalContext.current.packageManager
+							val appName = remember(pkg) {
+								runCatching { pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString() }
+									.getOrDefault(pkg)
+							}
+							val ruleSummary = if (!exclusive.isNullOrBlank()) {
+								stringResource(R.string.app_sources_only_active, exclusive)
+							} else {
+								stringResource(R.string.ignored_sources_summary, hidden.joinToString(", "))
+							}
+							Row(
+								modifier = Modifier
+									.fillMaxWidth()
+									.padding(vertical = 8.dp),
+								verticalAlignment = Alignment.CenterVertically
+							) {
+								LoadingImageApp(
+									packageName = pkg,
+									modifier = Modifier.size(40.dp)
+								)
+								Spacer(modifier = Modifier.width(12.dp))
+								Column(modifier = Modifier.weight(1f)) {
+									Text(
+										text = appName,
+										style = MaterialTheme.typography.bodyLarge,
+										maxLines = if (ApkTheme.accessibility.isLargeText) 2 else 1,
+										overflow = TextOverflow.Ellipsis
+									)
+									Text(
+										text = ruleSummary,
+										style = MaterialTheme.typography.bodySmall,
+										color = ApkTheme.colors.textSecondary,
+										maxLines = 2,
+										overflow = TextOverflow.Ellipsis
+									)
+								}
+								IconButton(
+									onClick = { viewModel.clearAppSourceRules(pkg) }
+								) {
+									Icon(
+										imageVector = Icons.Default.Close,
+										contentDescription = stringResource(R.string.restore_update),
+										tint = ApkTheme.colors.textSecondary
+									)
+								}
 							}
 						}
 					}
@@ -541,7 +610,7 @@ fun IgnoredUpdatesDialog(
 			}
 		},
 		dismissButton = {
-			if (ignoredInfos.isNotEmpty()) {
+			if (!isEmpty) {
 				TextButton(
 					onClick = { viewModel.clearAllIgnoredUpdates() }
 				) {

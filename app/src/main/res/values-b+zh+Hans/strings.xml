@@ -443,4 +443,18 @@
     <string name="fourpda_topic_excluded_hint">此应用已标记为没有对应的 4PDA 主题帖，检查 4PDA 更新时会跳过。你可以选择下方的主题帖进行关联，或点按“删除”重置。</string>
     <string name="fourpda_topic_excluded">检查 4PDA 时已跳过 %1$s</string>
     <string name="card_action_4pda_excluded">4PDA：无主题帖</string>
+    <string name="hide_updates_from_source">隐藏来自 %1$s 的更新</string>
+    <string name="allow_only_source_updates">仅从 %1$s 更新</string>
+    <string name="ignored_app_source_toast">已为 %2$s 隐藏来自 %1$s 的更新</string>
+    <string name="only_app_source_toast">%1$s 将仅从 %2$s 更新</string>
+    <string name="card_action_sources">来源</string>
+    <string name="card_action_only_source">仅 %1$s</string>
+    <string name="card_action_sources_filtered">来源 (-%1$d)</string>
+    <string name="app_sources_dialog_title">更新来源</string>
+    <string name="app_sources_dialog_desc">取消勾选以隐藏该应用的对应来源，或点击“仅此”只保留单个来源。</string>
+    <string name="app_sources_only_active">仅来自 %1$s（其余来源已隐藏）</string>
+    <string name="app_sources_only_button">仅此</string>
+    <string name="app_sources_reset">重置</string>
+    <string name="ignored_sources_section">来源过滤</string>
+    <string name="ignored_sources_summary">已隐藏：%1$s</string>
 </resources>

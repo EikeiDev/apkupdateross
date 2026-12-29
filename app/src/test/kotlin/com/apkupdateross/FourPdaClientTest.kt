@@ -513,4 +513,74 @@ class FourPdaClientTest {
         assertFalse(com.apkupdateross.util.hasValidFourPdaSession(invalidated))
         assertNull(com.apkupdateross.util.extractCookieValue(invalidated, "pass_hash"))
     }
+
+    @Test
+    fun keepsNewerUnverifiedAndShortNamedBuildsAlongsideOlderVerifiedUploadInMultiPackageTopic() {
+        val topicPackages = listOf(
+            "com.mxtech.videoplayer.ad",
+            "com.mxtech.videoplayer.beta",
+            "com.mxtech.videoplayer.pro",
+            "com.mxtech.videoplayer.television"
+        )
+        val attachments = listOf(
+            FourPdaCrawlerAttachment(
+                attachId = 36873989L,
+                fileName = "MX Player v3.8.0 (2001003610)(GP) arm64-v8a.apks",
+                downloadUrl = "https://4pda.to/forum/dl/post/36873989/mx_380.apks",
+                version = "3.8.0",
+                isMod = false,
+                abi = "arm64-v8a"
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36867424L,
+                fileName = "MXP_3.8.0_arm8.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36867424/MXP_3.8.0_arm8.apk",
+                version = "3.8.0",
+                isMod = true
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36732599L,
+                fileName = "com.mxtech.videoplayer.television_1.56.0G.apks",
+                downloadUrl = "https://4pda.to/forum/dl/post/36732599/tv.apks",
+                version = "1.56.0G",
+                isMod = true
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36609932L,
+                fileName = "MX_Player-v3.5.3_arm64-v8a CleanMod.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36609932/mx_353.apk",
+                version = "3.5.3",
+                isMod = true,
+                packageName = "com.mxtech.videoplayer.ad",
+                versionCode = 2001003563L
+            ),
+            FourPdaCrawlerAttachment(
+                attachId = 36600001L,
+                fileName = "MX_Player_Pro_3.7.0.apk",
+                downloadUrl = "https://4pda.to/forum/dl/post/36600001/pro.apk",
+                version = "3.7.0",
+                isMod = false,
+                packageName = "com.mxtech.videoplayer.pro"
+            )
+        )
+
+        val scoped = com.apkupdateross.repository.scopeMultiPackageTopicAttachments(
+            attachments = attachments,
+            targetPackageName = "com.mxtech.videoplayer.ad",
+            targetAppName = "MX Player",
+            topicPackageNames = topicPackages,
+            topicTitle = "MX Player"
+        )
+        val ids = scoped.map { it.attachId }
+        assertTrue(36873989L in ids) // newer unverified 3.8.0 GP build
+        assertTrue(36867424L in ids) // newer unverified MXP_3.8.0 mod
+        assertTrue(36609932L in ids) // older verified build
+        assertFalse(36732599L in ids) // foreign television package excluded
+        assertFalse(36600001L in ids) // verified foreign pro package excluded
+
+        val pickedOriginal = selectFourPdaCrawlerAttachment(scoped, listOf("arm64-v8a"), FourPdaBuildPreference.ASK)
+        assertEquals("3.8.0", pickedOriginal?.version)
+        val pickedMod = selectFourPdaCrawlerAttachment(scoped, listOf("arm64-v8a"), FourPdaBuildPreference.MODS)
+        assertEquals(36867424L, pickedMod?.attachId)
+    }
 }

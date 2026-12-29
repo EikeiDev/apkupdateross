@@ -135,8 +135,16 @@ data class FourPdaCrowdsourceExcludeRequest(
     val packageName: String
 )
 
+data class FourPdaUpdateAppItem(
+    val packageName: String,
+    val appName: String = "",
+    val version: String = "",
+    val versionCode: Long = 0L
+)
+
 data class FourPdaUpdatesRequest(
-    val packages: List<String>
+    val packages: List<String>,
+    val apps: List<FourPdaUpdateAppItem> = emptyList()
 )
 
 data class FourPdaUpdatesResponse(
